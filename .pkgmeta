@@ -12,6 +12,7 @@ ignore:
   - .git
   - .github
   - .gitignore
+  - assets
   - scripts
   - tests
   - SPEC.md
