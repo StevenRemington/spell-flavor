@@ -5,6 +5,26 @@ local MinimapButton = {}
 ns.MinimapButton = MinimapButton
 
 local ICON_TEXTURE = "Interface\\Icons\\INV_Misc_Book_09"
+local atan2 = math.atan2 or math.atan
+
+-- Standard WoW GetMinimapShape() quadrant map: true = round, false = square
+-- Quadrants: { Q1 (+x,+y), Q2 (-x,+y), Q3 (-x,-y), Q4 (+x,-y) }
+local MINIMAP_SHAPES = {
+    ["ROUND"] = { true, true, true, true },
+    ["SQUARE"] = { false, false, false, false },
+    ["CORNER-TOPLEFT"] = { false, false, false, true },
+    ["CORNER-TOPRIGHT"] = { false, false, true, false },
+    ["CORNER-BOTTOMLEFT"] = { false, true, false, false },
+    ["CORNER-BOTTOMRIGHT"] = { true, false, false, false },
+    ["SIDE-LEFT"] = { false, true, true, false },
+    ["SIDE-RIGHT"] = { true, false, false, true },
+    ["SIDE-TOP"] = { false, false, true, true },
+    ["SIDE-BOTTOM"] = { true, true, false, false },
+    ["TRICORNER-TOPLEFT"] = { false, true, true, true },
+    ["TRICORNER-TOPRIGHT"] = { true, false, true, true },
+    ["TRICORNER-BOTTOMLEFT"] = { true, true, false, true },
+    ["TRICORNER-BOTTOMRIGHT"] = { true, true, true, false },
+}
 
 function MinimapButton:UpdatePosition()
     if not (self.button and _G and _G.Minimap) then
@@ -12,9 +32,31 @@ function MinimapButton:UpdatePosition()
     end
     local angle = (ns.db and ns.db.minimap and ns.db.minimap.angle) or 220
     local rad = math.rad(angle)
+    local cos = math.cos(rad)
+    local sin = math.sin(rad)
     local radius = ((_G.Minimap:GetWidth() or 140) / 2) + 6
-    local x = math.cos(rad) * radius
-    local y = math.sin(rad) * radius
+
+    local shape = (_G.GetMinimapShape and _G.GetMinimapShape()) or "ROUND"
+    local quadTable = MINIMAP_SHAPES[shape] or MINIMAP_SHAPES["ROUND"]
+    local quadIdx = 1
+    if cos < 0 and sin >= 0 then
+        quadIdx = 2
+    elseif cos < 0 and sin < 0 then
+        quadIdx = 3
+    elseif cos >= 0 and sin < 0 then
+        quadIdx = 4
+    end
+
+    local x, y
+    if quadTable[quadIdx] then
+        x = cos * radius
+        y = sin * radius
+    else
+        local diag = math.sqrt(2 * radius * radius) - 10
+        x = math.max(-radius, math.min(radius, cos * diag))
+        y = math.max(-radius, math.min(radius, sin * diag))
+    end
+
     self.button:ClearAllPoints()
     self.button:SetPoint("CENTER", _G.Minimap, "CENTER", x, y)
 end
@@ -86,7 +128,13 @@ function MinimapButton:Init()
     muteDot:Hide()
     btn.muteDot = muteDot
 
-    btn:SetScript("OnClick", function(_, mouseButton)
+    btn:SetScript("OnClick", function(selfBtn, mouseButton)
+        if selfBtn.isDragging then
+            return
+        end
+        if selfBtn.lastDragTime and (ns.Compat.GetTime() - selfBtn.lastDragTime) < 0.15 then
+            return
+        end
         if mouseButton == "RightButton" then
             ns:ToggleMute()
         else
@@ -105,7 +153,7 @@ function MinimapButton:Init()
             my = my / scale
             local cx, cy = _G.Minimap:GetCenter()
             if cx and cy then
-                local angle = math.deg(math.atan2(my - cy, mx - cx))
+                local angle = math.deg(atan2(my - cy, mx - cx))
                 if ns.db and ns.db.minimap then
                     ns.db.minimap.angle = angle
                 end
@@ -116,6 +164,7 @@ function MinimapButton:Init()
 
     btn:SetScript("OnDragStop", function(selfBtn)
         selfBtn.isDragging = false
+        selfBtn.lastDragTime = ns.Compat.GetTime()
         selfBtn:SetScript("OnUpdate", nil)
     end)
 
