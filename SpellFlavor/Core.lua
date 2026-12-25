@@ -72,9 +72,12 @@ function ns:InitDB()
         SpellFlavorCharDB.spells = {}
     end
 
-    -- Normalize loaded spell entries and migrate v1 entries cleanly
+    -- Normalize loaded spell entries, prune corrupt non-table entries, and migrate v1 cleanly
+    local invalidKeys = {}
     for key, entry in pairs(SpellFlavorCharDB.spells) do
-        if type(entry) == "table" then
+        if type(entry) ~= "table" then
+            invalidKeys[#invalidKeys + 1] = key
+        else
             entry.key = entry.key or key
             entry.spellName = entry.spellName or key
             entry.icon = entry.icon or 134400
@@ -113,6 +116,9 @@ function ns:InitDB()
             end
         end
     end
+    for i = 1, #invalidKeys do
+        SpellFlavorCharDB.spells[invalidKeys[i]] = nil
+    end
 
     self.db = SpellFlavorDB
     self.charDB = SpellFlavorCharDB
@@ -145,10 +151,10 @@ function ns:ToggleMute(silent)
 end
 
 function ns:GetSpell(key)
-    if not self.charDB or not key then
+    if not self.charDB or type(key) ~= "string" then
         return nil
     end
-    return self.charDB.spells[key]
+    return self.charDB.spells[key] or self.charDB.spells[key:lower()]
 end
 
 function ns:GetSortedSpells()
@@ -357,11 +363,22 @@ function ns:TestSpell(key, forceSpeak)
         return
     end
 
+    local note = ""
+    if self:IsMuted() then
+        note = " |cffff6666(Note: Global Mute is ON)|r"
+    elseif self.db and self.db.quietZones then
+        local ctx = ns.Compat.GetPlayerContext()
+        local zoneMuted, zoneReason = ns.Engine.IsMutedByContext(self.db.quietZones, ctx)
+        if zoneMuted then
+            note = string.format(" |cffffcc44(Note: silenced here by %s)|r", tostring(zoneReason))
+        end
+    end
+
     if forceSpeak then
         local idx = math.random(1, #validPhrases)
         local phrase = ns.Engine.ExpandTokens(validPhrases[idx], entry)
         local label = ns.Engine.CHANNEL_LABELS[entry.channel] or entry.channel
-        self:Print(string.format("Preview [%s] (%s): %s", label, entry.spellName, phrase))
+        self:Print(string.format("Preview [%s] (%s): %s%s", label, entry.spellName, phrase, note))
         return
     end
 
@@ -369,12 +386,13 @@ function ns:TestSpell(key, forceSpeak)
     if result.triggered then
         local label = ns.Engine.CHANNEL_LABELS[result.channel] or result.channel
         self:Print(string.format(
-            "Test [%s] (%s — rolled %.1f < %g%%): %s",
+            "Test [%s] (%s — rolled %.1f < %g%%): %s%s",
             label,
             entry.spellName,
             result.roll or 0,
             result.chance or entry.chance,
-            result.phrase
+            result.phrase,
+            note
         ))
     else
         local reasonText = result.reason

@@ -26,11 +26,15 @@ T.test("ClampChance clamps to [0, 100] and handles invalid input", function()
     T.assert_eq(Engine.ClampChance("not-a-number"), Engine.DEFAULT_CHANCE)
 end)
 
-T.test("ClampCooldown clamps to >= 0 and handles invalid input", function()
+T.test("ClampCooldown clamps to [0, MAX_COOLDOWN] and rejects inf/NaN", function()
     T.assert_eq(Engine.ClampCooldown(-5), 0)
     T.assert_eq(Engine.ClampCooldown(0), 0)
     T.assert_eq(Engine.ClampCooldown(15), 15)
+    T.assert_eq(Engine.ClampCooldown(99999), Engine.MAX_COOLDOWN)
+    T.assert_eq(Engine.ClampCooldown("inf"), Engine.DEFAULT_COOLDOWN)
+    T.assert_eq(Engine.ClampCooldown(math.huge), Engine.DEFAULT_COOLDOWN)
     T.assert_eq(Engine.ClampCooldown(nil), Engine.DEFAULT_COOLDOWN)
+    T.assert_eq(Engine.ClampChance("inf"), Engine.DEFAULT_CHANCE)
 end)
 
 T.test("SanitizeChannel allows SAY, YELL, EMOTE, PARTY, RAID, INSTANCE_CHAT", function()
@@ -112,6 +116,7 @@ T.test("ResolveChannel handles group channels safely and respects fallbackToSay"
     T.assert_eq(Engine.ResolveChannel("PARTY", { inGroup = true }, false), "PARTY")
     T.assert_eq(Engine.ResolveChannel("PARTY", { inInstanceGroup = true }, false), "INSTANCE_CHAT")
     T.assert_eq(Engine.ResolveChannel("RAID", { inRaid = true }, false), "RAID")
+    T.assert_eq(Engine.ResolveChannel("RAID", { inRaid = true, inInstanceGroup = true }, false), "INSTANCE_CHAT")
     T.assert_eq(Engine.ResolveChannel("RAID", { inGroup = true }, false), "PARTY")
     T.assert_eq(Engine.ResolveChannel("INSTANCE_CHAT", { inInstanceGroup = true }, false), "INSTANCE_CHAT")
 
@@ -323,4 +328,46 @@ T.test("EvaluateTrigger failed roll does NOT trigger anti-spam cooldown", functi
     })
     T.assert_true(hit.triggered)
     T.assert_eq(cooldowns.frostbolt, 51)
+end)
+
+T.test("EvaluateTrigger does not consume cooldown or shuffle bag when sendFn fails", function()
+    local cooldowns = {}
+    local bags = {}
+    local entry = {
+        key = "arcane",
+        spellName = "Arcane Missiles",
+        enabled = true,
+        chance = 100,
+        channel = "SAY",
+        cooldown = 30,
+        requireReady = false,
+        noRepeat = true,
+        phrases = { "Pew!", "Zap!" },
+    }
+
+    local failRes = Engine.EvaluateTrigger(entry, {
+        nowFn = function() return 100 end,
+        randomFn = function() return 0.0 end,
+        sendFn = function() return false end,
+        cooldownState = cooldowns,
+        bagState = bags,
+    })
+    T.assert_false(failRes.triggered)
+    T.assert_eq(failRes.reason, "send_failed")
+    T.assert_eq(cooldowns.arcane, nil)
+    T.assert_eq(bags.arcane.lastPhrase, nil)
+    T.assert_eq(#bags.arcane.remaining, 2)
+
+    -- Next call succeeds and still picks "Pew!" since bag wasn't consumed
+    local okRes = Engine.EvaluateTrigger(entry, {
+        nowFn = function() return 101 end,
+        randomFn = function() return 0.0 end,
+        sendFn = function() return true end,
+        cooldownState = cooldowns,
+        bagState = bags,
+    })
+    T.assert_true(okRes.triggered)
+    T.assert_eq(okRes.phrase, "Pew!")
+    T.assert_eq(cooldowns.arcane, 101)
+    T.assert_eq(#bags.arcane.remaining, 1)
 end)

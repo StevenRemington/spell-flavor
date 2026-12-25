@@ -175,4 +175,14 @@ T.test("Core presets, ImportSpells merge/add, and global mute work end-to-end", 
 
     T.assert_true(ns:DeletePreset("Mage Fire"))
     T.assert_eq(#ns:GetSortedPresets(), 0)
+
+    -- Case-insensitive GetSpell lookup
+    T.assert_eq(ns:GetSpell("Fireball"), fb)
+    T.assert_eq(ns:GetSpell("FIREBALL"), fb)
+
+    -- InitDB prunes corrupted non-table entries safely
+    SpellFlavorCharDB.spells["corrupt_entry"] = "not-a-table"
+    ns:InitDB()
+    T.assert_eq(SpellFlavorCharDB.spells["corrupt_entry"], nil)
+    T.assert_true(#ns:GetSortedSpells() >= 2)
 end)

@@ -7,6 +7,7 @@ ns.Engine = Engine
 Engine.DEFAULT_CHANCE = 25
 Engine.DEFAULT_CHANNEL = "SAY"
 Engine.DEFAULT_COOLDOWN = 10
+Engine.MAX_COOLDOWN = 3600
 Engine.MAX_PHRASE_BYTES = 255
 
 Engine.VALID_CHANNELS = {
@@ -123,9 +124,13 @@ function Engine.SanitizeChannel(channel)
     return Engine.DEFAULT_CHANNEL
 end
 
+local function IsFiniteNumber(n)
+    return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
+end
+
 function Engine.ClampChance(chance)
     local n = tonumber(chance)
-    if not n or n ~= n then
+    if not IsFiniteNumber(n) then
         return Engine.DEFAULT_CHANCE
     end
     if n < 0 then
@@ -138,11 +143,13 @@ end
 
 function Engine.ClampCooldown(cooldown)
     local n = tonumber(cooldown)
-    if not n or n ~= n then
+    if not IsFiniteNumber(n) then
         return Engine.DEFAULT_COOLDOWN
     end
     if n < 0 then
         return 0
+    elseif n > Engine.MAX_COOLDOWN then
+        return Engine.MAX_COOLDOWN
     end
     return n
 end
@@ -233,10 +240,10 @@ function Engine.ResolveChannel(channel, context, fallbackToSay)
             return "PARTY"
         end
     elseif ch == "RAID" then
-        if context.inRaid then
-            return "RAID"
-        elseif context.inInstanceGroup then
+        if context.inInstanceGroup then
             return "INSTANCE_CHAT"
+        elseif context.inRaid then
+            return "RAID"
         elseif context.inGroup then
             return "PARTY"
         end
@@ -429,12 +436,12 @@ local function RandomIndex(randomFn, count)
     return idx
 end
 
-function Engine.PickPhrase(key, validPhrases, noRepeat, randomFn, bagState, dryRun)
+function Engine.PickPhrase(key, validPhrases, noRepeat, randomFn, bagState, dryRun, deferCommit)
     if #validPhrases == 0 then
         return nil
     end
     if #validPhrases == 1 or not noRepeat or dryRun then
-        return validPhrases[RandomIndex(randomFn, #validPhrases)]
+        return validPhrases[RandomIndex(randomFn, #validPhrases)], nil
     end
 
     local bags = bagState or defaultBagState
@@ -479,9 +486,18 @@ function Engine.PickPhrase(key, validPhrases, noRepeat, randomFn, bagState, dryR
         chosenBagPos = RandomIndex(randomFn, #bag.remaining)
     end
 
-    local phrase = table.remove(bag.remaining, chosenBagPos)
-    bag.lastPhrase = phrase
-    return phrase
+    local phrase = bag.remaining[chosenBagPos]
+    local function Commit()
+        table.remove(bag.remaining, chosenBagPos)
+        bag.lastPhrase = phrase
+    end
+
+    if deferCommit then
+        return phrase, Commit
+    end
+
+    Commit()
+    return phrase, nil
 end
 
 function Engine.EvaluateTrigger(entry, opts)
@@ -577,14 +593,24 @@ function Engine.EvaluateTrigger(entry, opts)
         end
     end
 
-    local rawPhrase = Engine.PickPhrase(key, validPhrases, entry.noRepeat ~= false, randomFn, bagState, dryRun)
+    local rawPhrase, commitBag = Engine.PickPhrase(key, validPhrases, entry.noRepeat ~= false, randomFn, bagState, dryRun, true)
     local phrase = Engine.ExpandTokens(rawPhrase, entry, unitNameFn)
 
     if not dryRun then
-        cooldownState[key] = now
         if sendFn then
-            sendFn(phrase, resolvedChannel)
+            local sent = sendFn(phrase, resolvedChannel)
+            if sent == false then
+                return {
+                    triggered = false,
+                    reason = "send_failed",
+                    channel = resolvedChannel,
+                }
+            end
         end
+        if commitBag then
+            commitBag()
+        end
+        cooldownState[key] = now
     end
 
     return {
