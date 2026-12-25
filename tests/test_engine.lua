@@ -59,6 +59,19 @@ T.test("ValidatePhrase trims, strips newlines, and enforces 255-byte cap", funct
     T.assert_false(okTooLong)
 end)
 
+T.test("SanitizeChatText strips control chars and WoW escape sequences while keeping plain pipes", function()
+    local ok1, p1 = Engine.ValidatePhrase("Hello\0world\7!")
+    T.assert_true(ok1)
+    T.assert_eq(p1, "Helloworld!")
+
+    local ok2, p2 = Engine.ValidatePhrase("|cffff0000Burn|r |Hitem:19019|h[Thunderfury]|h! 100% fire | 0% chill")
+    T.assert_true(ok2)
+    T.assert_eq(p2, "Burn [Thunderfury]! 100% fire | 0% chill")
+
+    local ok3 = Engine.ValidatePhrase("|cffff0000|r")
+    T.assert_false(ok3)
+end)
+
 T.test("ParseBulkPhrases parses multi-line text and reports oversized lines", function()
     local input = "First line!\r\n\n  Second line  \n" .. string.rep("z", 260) .. "\nThird line"
     local added, errs = Engine.ParseBulkPhrases(input)

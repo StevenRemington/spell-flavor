@@ -102,6 +102,35 @@ T.test("ExportProfile roundtrips multiple spells and rejects corrupted strings",
 
     local bad2 = Serializer.ImportString("SF1:!!!invalid!!!")
     T.assert_false(bad2)
+
+    -- Malformed Base64 padding (mid-string '=' and '=X' quantum)
+    local badPad1 = Serializer.Base64Decode("AB=C")
+    T.assert_eq(badPad1, nil)
+    local badPad2 = Serializer.Base64Decode("QQ==QQ==")
+    T.assert_eq(badPad2, nil)
+end)
+
+T.test("ImportString rejects malicious /run, /gquit, and multi-line castLine injections", function()
+    local payloads = {
+        "/run SendMail('Scammer','',0)",
+        "/script DeleteCursorItem()",
+        "/gquit",
+        "/cast Fireball\n/run print('pwned')",
+    }
+
+    for i = 1, #payloads do
+        local crafted = "V1\nS|Fireball|50|SAY|10|1|1|0|" .. payloads[i]:gsub("\n", "%%0A") .. "|SF: Fireball\nP|Boom!"
+        local str = "SF1:" .. Serializer.Base64Encode(crafted)
+        local ok, imported = Serializer.ImportString(str)
+        T.assert_true(ok)
+        T.assert_eq(imported[1].castLine, "", "Malicious castLine must be rejected: " .. payloads[i])
+    end
+
+    -- Safe /castsequence and /use remain allowed
+    local safeCrafted = "V1\nS|Fireball|50|SAY|10|1|1|0|/cast [@mouseover,harm][] Fireball|SF: Fireball\nP|Boom!"
+    local okSafe, safeImported = Serializer.ImportString("SF1:" .. Serializer.Base64Encode(safeCrafted))
+    T.assert_true(okSafe)
+    T.assert_eq(safeImported[1].castLine, "/cast [@mouseover,harm][] Fireball")
 end)
 
 T.test("Core presets, ImportSpells merge/add, and global mute work end-to-end", function()

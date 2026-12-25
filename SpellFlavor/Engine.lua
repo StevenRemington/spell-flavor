@@ -116,11 +116,28 @@ function Engine.ClampCooldown(cooldown)
     return n
 end
 
+function Engine.SanitizeChatText(text)
+    if type(text) ~= "string" then
+        return ""
+    end
+    local s = text:gsub("[\r\n]+", " ")
+    -- Strip ASCII control characters (NUL..US, DEL)
+    s = s:gsub("[%z\1-\31\127]", "")
+    -- Unwrap hyperlink text, then strip WoW UI escape codes that can disconnect chat
+    s = s:gsub("|H[^|]*|h([^|]*)|h", "%1")
+    s = s:gsub("|c%x%x%x%x%x%x%x%x", "")
+    s = s:gsub("|cn[^:]+:", "")
+    s = s:gsub("|[TtAaKk][^|]*|[TtAaKk]", "")
+    s = s:gsub("|[nN]", " ")
+    s = s:gsub("|[cCrRhHtTaAkK]", "")
+    return Engine.Trim(s)
+end
+
 function Engine.ValidatePhrase(text)
     if type(text) ~= "string" then
         return false, "Phrase must be text."
     end
-    local cleaned = Engine.Trim(text:gsub("[\r\n]+", " "))
+    local cleaned = Engine.SanitizeChatText(text)
     if cleaned == "" then
         return false, "Phrase cannot be empty."
     end

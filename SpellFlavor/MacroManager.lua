@@ -56,7 +56,7 @@ function MacroManager.BuildMacroBody(entry)
         return "", 0, false, "Missing spell key."
     end
 
-    local castLine = Trim((entry.macro and entry.macro.castLine) or "")
+    local castLine = Trim(((entry.macro and entry.macro.castLine) or ""):gsub("[\r\n]+", " "))
     if castLine == "" then
         castLine = MacroManager.DefaultCastLine(entry.spellName or "")
     end

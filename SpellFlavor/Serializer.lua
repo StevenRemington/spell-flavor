@@ -54,6 +54,17 @@ function Serializer.Base64Decode(str)
         local s3 = cleaned:sub(i + 2, i + 2)
         local s4 = cleaned:sub(i + 3, i + 3)
 
+        local isLast = (i + 3 == len)
+        if s1 == "=" or s2 == "=" then
+            return nil, "Invalid Base64 padding."
+        end
+        if not isLast and (s3 == "=" or s4 == "=") then
+            return nil, "Invalid Base64 padding position."
+        end
+        if s3 == "=" and s4 ~= "=" then
+            return nil, "Malformed Base64 padding."
+        end
+
         local v1 = B64_LOOKUP[s1]
         local v2 = B64_LOOKUP[s2]
         local v3 = (s3 == "=") and 0 or B64_LOOKUP[s3]
@@ -144,6 +155,25 @@ local function SplitPipe(line)
     return parts
 end
 
+function Serializer.SanitizeImportedCastLine(rawCastLine)
+    if type(rawCastLine) ~= "string" then
+        return ""
+    end
+    -- Reject multi-line injection attempts or ASCII control chars
+    if rawCastLine:find("[\r\n%z\1-\31\127]") then
+        return ""
+    end
+    local cleaned = ns.Engine.Trim(rawCastLine)
+    if cleaned == "" then
+        return ""
+    end
+    local lower = cleaned:lower()
+    if lower:match("^/cast%s+") or lower:match("^/use%s+") or lower:match("^/castsequence%s+") then
+        return cleaned
+    end
+    return ""
+end
+
 function Serializer.ImportString(str)
     if type(str) ~= "string" then
         return false, "Import string is empty."
@@ -183,7 +213,7 @@ function Serializer.ImportString(str)
                             requireReady = (fields[6] ~= "0"),
                             noRepeat = (fields[7] ~= "0"),
                             fallbackToSay = (fields[8] == "1"),
-                            castLine = UnescapeField(fields[9] or ""),
+                            castLine = Serializer.SanitizeImportedCastLine(UnescapeField(fields[9] or "")),
                             macroName = UnescapeField(fields[10] or ""),
                             phrases = {},
                         }

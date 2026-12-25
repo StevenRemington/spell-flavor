@@ -215,7 +215,13 @@ function Compat.GetPlayerContext()
 end
 
 function Compat.SendChatMessage(message, channel)
-    if type(message) ~= "string" or message == "" then
+    if type(message) ~= "string" then
+        return false
+    end
+    if ns.Engine and ns.Engine.SanitizeChatText then
+        message = ns.Engine.SanitizeChatText(message)
+    end
+    if message == "" then
         return false
     end
 
