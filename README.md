@@ -56,7 +56,7 @@ Make sure `SpellFlavor.toc` sits directly inside `...\Interface\AddOns\SpellFlav
 | `/sf test <key>` | Simulate a probability roll locally in chat |
 | `/sf <key>` | Trigger a configured spell's flavor phrase (invoked by generated macros) |
 
-## Development & Tests
+## Development, Testing & Packaging
 
 Core runtime, macro management, and serialization logic (`Engine.lua`, `MacroManager.lua`, `Serializer.lua`) is isolated from WoW UI code so it can be unit-tested outside the game client:
 
@@ -64,4 +64,16 @@ Core runtime, macro management, and serialization logic (`Engine.lua`, `MacroMan
 lua tests/run_tests.lua
 ```
 
-See [SPEC.md](SPEC.md) for the full design specification and module layout.
+To build a clean CurseForge-ready `.zip` locally (output to `.release/SpellFlavor-<version>.zip`):
+
+```powershell
+.\scripts\build_zip.ps1
+```
+
+For automated GitHub → CurseForge releases, set `## X-Curse-Project-ID` in [SpellFlavor.toc](SpellFlavor/SpellFlavor.toc), add your `CF_API_KEY` secret in GitHub repository settings, and push a version tag (`git tag v2.0.0 && git push origin v2.0.0`).
+
+See [SPEC.md](SPEC.md) for the full design specification and [CHANGELOG.md](CHANGELOG.md) for release notes.
+
+## License
+
+[MIT](LICENSE) © 2026 Steven Remington

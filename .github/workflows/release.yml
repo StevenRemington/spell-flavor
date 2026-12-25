@@ -1,0 +1,33 @@
+name: Release Addon
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Lua 5.1 and run tests
+        run: |
+          sudo apt-get update && sudo apt-get install -y lua5.1
+          for f in SpellFlavor/*.lua; do
+            luac5.1 -p "$f"
+          done
+          lua5.1 tests/run_tests.lua
+
+      - name: Package and Publish
+        uses: BigWigsMods/packager@v2
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

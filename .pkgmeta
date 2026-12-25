@@ -1,0 +1,17 @@
+package-as: SpellFlavor
+enable-nolib-creation: no
+
+move-folders:
+  SpellFlavor/SpellFlavor: SpellFlavor
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - .git
+  - .github
+  - .gitignore
+  - scripts
+  - tests
+  - SPEC.md
