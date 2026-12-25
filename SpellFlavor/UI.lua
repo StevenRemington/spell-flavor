@@ -264,9 +264,19 @@ function UI:FlushFocusedEditBox()
     end
 end
 
+function UI:CloseSpellModals()
+    if self.bulkModal and self.bulkModal:IsShown() then
+        self.bulkModal:Hide()
+    end
+    if self.presetsModal and self.presetsModal:IsShown() then
+        self.presetsModal:Hide()
+    end
+end
+
 function UI:SelectSpell(key)
     if key ~= self.selectedKey then
         self:FlushFocusedEditBox()
+        self:CloseSpellModals()
     end
     self.selectedKey = key
     self:SetStatusMessage("")
@@ -274,6 +284,7 @@ function UI:SelectSpell(key)
 end
 
 function UI:OnSpellDeleted(deletedKey)
+    self:CloseSpellModals()
     if self.selectedKey == deletedKey then
         local remaining = ns:GetSortedSpells()
         self.selectedKey = remaining[1] and remaining[1].key or nil
@@ -370,6 +381,7 @@ end
 -- Modal 2: Bulk Phrase Import
 -- ============================================================================
 function UI:OpenBulkModal()
+    self:FlushFocusedEditBox()
     local entry = self:GetSelectedSpell()
     if not entry then
         return
@@ -432,7 +444,7 @@ function UI:OpenBulkModal()
             if #added > 0 then
                 ns.Engine.ResetShuffleBag(current.key)
                 self:RefreshPhrases()
-                self:RefreshSpellList()
+                self:UpdateSelectedSpellRowSummary()
                 self:RefreshHint()
             end
 
@@ -570,6 +582,7 @@ function UI:RefreshPresetsModal()
 end
 
 function UI:OpenPresetsModal()
+    self:FlushFocusedEditBox()
     local entry = self:GetSelectedSpell()
     if not entry then
         return
@@ -663,6 +676,7 @@ end
 -- Modal 4: Import / Export Shareable Strings
 -- ============================================================================
 function UI:OpenIOModal()
+    self:FlushFocusedEditBox()
     if not self.ioModal then
         local f = CreateModalFrame("SpellFlavorIOFrame", 490, 360, "Import / Export SpellFlavor")
 
@@ -816,6 +830,10 @@ function UI:CreateMainFrame()
         frame:StopMovingOrSizing()
         self:SaveWindowPosition()
     end)
+    f:SetScript("OnHide", function()
+        self:FlushFocusedEditBox()
+        self:CloseSpellModals()
+    end)
     ApplyDialogBackdrop(f)
     f:Hide()
 
@@ -868,6 +886,7 @@ function UI:CreateMainFrame()
     addSpellBtn:SetPoint("TOP", 0, -8)
     addSpellBtn:SetText("+ Add Spell")
     addSpellBtn:SetScript("OnClick", function()
+        self:FlushFocusedEditBox()
         ns.SpellPicker:Open(function(payload)
             if payload.existingKey then
                 self:SelectSpell(payload.existingKey)
@@ -887,6 +906,7 @@ function UI:CreateMainFrame()
     syncAllBtn:SetPoint("BOTTOM", 0, 8)
     syncAllBtn:SetText("Sync All Macros")
     syncAllBtn:SetScript("OnClick", function()
+        self:FlushFocusedEditBox()
         local ok, summary = ns:SyncAllMacros()
         if not ok then
             self:SetStatusMessage(summary.error or "Cannot sync macros right now.", 1, 0.5, 0.25)
@@ -977,6 +997,7 @@ function UI:BuildEditorWidgets(editor)
     deleteBtn:SetPoint("TOPRIGHT", -12, -14)
     deleteBtn:SetText("Delete")
     deleteBtn:SetScript("OnClick", function()
+        self:FlushFocusedEditBox()
         local entry = self:GetSelectedSpell()
         if not entry then return end
         if StaticPopup_Show then
@@ -1081,7 +1102,13 @@ function UI:BuildEditorWidgets(editor)
     end
     chanceBox:SetScript("OnEnterPressed", function(eb) CommitChanceBox(eb); eb:ClearFocus() end)
     chanceBox:SetScript("OnEditFocusLost", CommitChanceBox)
-    chanceBox:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
+    chanceBox:SetScript("OnEscapePressed", function(eb)
+        local entry = self:GetSelectedSpell()
+        self.suppressSync = true
+        if entry then eb:SetText(tostring(entry.chance)) end
+        eb:ClearFocus()
+        self.suppressSync = false
+    end)
 
     local function CommitCooldownBox(eb)
         if self.suppressSync then return end
@@ -1095,7 +1122,13 @@ function UI:BuildEditorWidgets(editor)
     end
     cdBox:SetScript("OnEnterPressed", function(eb) CommitCooldownBox(eb); eb:ClearFocus() end)
     cdBox:SetScript("OnEditFocusLost", CommitCooldownBox)
-    cdBox:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
+    cdBox:SetScript("OnEscapePressed", function(eb)
+        local entry = self:GetSelectedSpell()
+        self.suppressSync = true
+        if entry then eb:SetText(tostring(entry.cooldown)) end
+        eb:ClearFocus()
+        self.suppressSync = false
+    end)
 
     -- Row 2: Channel buttons (Say, Yell, Emote, Party, Raid, Instance)
     local channelLabel = settingsBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -1256,7 +1289,7 @@ function UI:BuildEditorWidgets(editor)
         newPhraseBox:SetText("")
         self:SetStatusMessage("")
         self:RefreshPhrases()
-        self:RefreshSpellList()
+        self:UpdateSelectedSpellRowSummary()
         self:RefreshHint()
     end
 
@@ -1314,7 +1347,13 @@ function UI:BuildEditorWidgets(editor)
     end
     mNameBox:SetScript("OnEnterPressed", function(eb) CommitMacroName(eb); eb:ClearFocus() end)
     mNameBox:SetScript("OnEditFocusLost", CommitMacroName)
-    mNameBox:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
+    mNameBox:SetScript("OnEscapePressed", function(eb)
+        local entry = self:GetSelectedSpell()
+        self.suppressSync = true
+        if entry then eb:SetText(entry.macro.name or "") end
+        eb:ClearFocus()
+        self.suppressSync = false
+    end)
 
     local charScopeBtn = CreateStyledToggleButton(macroBox, 72, 20, "Character")
     charScopeBtn:SetPoint("LEFT", mNameBox, "RIGHT", 10, 0)
@@ -1366,6 +1405,10 @@ function UI:BuildEditorWidgets(editor)
         self.suppressSync = false
         self:RefreshMacroState()
     end
+    castBox:SetScript("OnEditFocusGained", function(eb)
+        local entry = self:GetSelectedSpell()
+        eb.originalValue = entry and entry.macro and entry.macro.castLine or ""
+    end)
     castBox:SetScript("OnTextChanged", function(eb)
         if self.suppressSync then return end
         local entry = self:GetSelectedSpell()
@@ -1375,7 +1418,17 @@ function UI:BuildEditorWidgets(editor)
     end)
     castBox:SetScript("OnEnterPressed", function(eb) CommitCastLine(eb); eb:ClearFocus() end)
     castBox:SetScript("OnEditFocusLost", CommitCastLine)
-    castBox:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
+    castBox:SetScript("OnEscapePressed", function(eb)
+        local entry = self:GetSelectedSpell()
+        self.suppressSync = true
+        if entry and eb.originalValue ~= nil then
+            entry.macro.castLine = eb.originalValue
+            eb:SetText(eb.originalValue)
+        end
+        eb:ClearFocus()
+        self.suppressSync = false
+        self:RefreshMacroPreviewOnly()
+    end)
 
     -- Live Macro Body Preview + Action Row
     local previewBox = CreateFrame("Frame", nil, macroBox, ns.Compat.GetBackdropTemplate())
@@ -1459,7 +1512,9 @@ function UI:BuildEditorWidgets(editor)
         local status = ns.MacroManager.GetSyncStatus(entry)
         GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
         GameTooltip:SetText(entry.macro.name or "Macro", 1, 1, 1)
-        if status == "NOT_CREATED" or status == "INVALID" then
+        if status == "CONFLICT" then
+            GameTooltip:AddLine("Macro name conflict — rename this macro first.", 1, 0.35, 0.35)
+        elseif status == "NOT_CREATED" or status == "INVALID" then
             GameTooltip:AddLine("Click 'Create Macro' first.", 1, 0.5, 0.5)
         else
             GameTooltip:AddLine("Drag or click to place this macro on your action bar.", 0.35, 1, 0.45)
@@ -1698,6 +1753,7 @@ function UI:RefreshPhrases()
             if self.suppressSync then return end
             local currentEntry = self:GetSelectedSpell()
             if not currentEntry or currentEntry.key ~= boundKey then return end
+            if index > #currentEntry.phrases then return end
             local ok, cleanedOrErr = ns.Engine.ValidatePhrase(eb:GetText())
             if ok then
                 if cleanedOrErr == currentEntry.phrases[index] then
@@ -1718,17 +1774,23 @@ function UI:RefreshPhrases()
         row.editBox:SetScript("OnEnterPressed", function(eb) CommitRowEdit(eb); eb:ClearFocus() end)
         row.editBox:SetScript("OnEditFocusLost", CommitRowEdit)
         row.editBox:SetScript("OnEscapePressed", function(eb)
-            eb:SetText(phrases[index] or "")
+            local currentEntry = self:GetSelectedSpell()
+            self.suppressSync = true
+            if currentEntry and currentEntry.key == boundKey then
+                eb:SetText(currentEntry.phrases[index] or "")
+            end
             eb:ClearFocus()
+            self.suppressSync = false
         end)
 
         row.delBtn:SetScript("OnClick", function()
+            self:FlushFocusedEditBox()
             local currentEntry = self:GetSelectedSpell()
-            if not currentEntry then return end
+            if not currentEntry or currentEntry.key ~= boundKey then return end
             table.remove(currentEntry.phrases, index)
             ns.Engine.ResetShuffleBag(currentEntry.key)
             self:RefreshPhrases()
-            self:RefreshSpellList()
+            self:UpdateSelectedSpellRowSummary()
             self:RefreshHint()
         end)
 
