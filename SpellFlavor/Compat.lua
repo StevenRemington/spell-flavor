@@ -82,70 +82,124 @@ function Compat.IsSpellPassive(spellID, slot, bookType)
     return false
 end
 
+local function CastLineHasStopCasting(castLine)
+    if type(castLine) ~= "string" then
+        return false
+    end
+    local lower = castLine:lower()
+    return (lower:find("/stopcasting", 1, true) ~= nil)
+        or (lower:find("/stopchanneling", 1, true) ~= nil)
+end
+
+local function CastLineHasNonTargetUnit(castLine)
+    if type(castLine) ~= "string" then
+        return false
+    end
+    local lower = castLine:lower()
+    if lower:find("@mouseover", 1, true)
+        or lower:find("@focus", 1, true)
+        or lower:find("@player", 1, true)
+        or lower:find("@cursor", 1, true)
+        or lower:find("@pet", 1, true)
+        or lower:find("@party", 1, true)
+        or lower:find("@raid", 1, true)
+        or lower:find("target=", 1, true)
+    then
+        return true
+    end
+    return false
+end
+
 -- Returns: isReady (boolean), reason (string|nil)
-function Compat.IsSpellReady(spellIDOrName)
-    if not spellIDOrName then
+function Compat.IsSpellReady(spellNameOrID, opts)
+    if not spellNameOrID then
         return true, nil
     end
+    opts = opts or {}
+    local castLine = opts.castLine
+    local query = spellNameOrID
+    local now = Compat.GetTime()
 
-    -- Check if player is currently casting or channeling another spell
-    if _G and _G.UnitCastingInfo then
-        local ok, castName = pcall(_G.UnitCastingInfo, "player")
-        if ok and castName and not IsSecret(castName) then
-            return false, "casting"
+    -- Check if player is currently casting or channeling (respecting spell-queue grace & /stopcasting)
+    if not CastLineHasStopCasting(castLine) then
+        if _G and _G.UnitCastingInfo then
+            local ok, castName, _, _, _, endTimeMS = pcall(_G.UnitCastingInfo, "player")
+            if ok and castName and not IsSecret(castName) then
+                if type(endTimeMS) == "number" and not IsSecret(endTimeMS) then
+                    if ((endTimeMS / 1000) - now) > SPELL_QUEUE_GRACE then
+                        return false, "casting"
+                    end
+                else
+                    return false, "casting"
+                end
+            end
         end
-    end
-    if _G and _G.UnitChannelInfo then
-        local ok, chanName = pcall(_G.UnitChannelInfo, "player")
-        if ok and chanName and not IsSecret(chanName) then
-            return false, "channeling"
+        if _G and _G.UnitChannelInfo then
+            local ok, chanName, _, _, _, endTimeMS = pcall(_G.UnitChannelInfo, "player")
+            if ok and chanName and not IsSecret(chanName) then
+                if type(endTimeMS) == "number" and not IsSecret(endTimeMS) then
+                    if ((endTimeMS / 1000) - now) > SPELL_QUEUE_GRACE then
+                        return false, "channeling"
+                    end
+                else
+                    return false, "channeling"
+                end
+            end
         end
     end
 
     -- Check usability (mana/rage/energy, form, etc.)
     if _G and _G.C_Spell and _G.C_Spell.IsSpellUsable then
-        local ok, usable, noMana = pcall(_G.C_Spell.IsSpellUsable, spellIDOrName)
+        local ok, usable, noMana = pcall(_G.C_Spell.IsSpellUsable, query)
         if ok and not IsSecret(usable) and usable == false then
             return false, noMana and "no_resource" or "unusable"
         end
     elseif _G and _G.IsUsableSpell then
-        local ok, usable, noMana = pcall(_G.IsUsableSpell, spellIDOrName)
+        local ok, usable, noMana = pcall(_G.IsUsableSpell, query)
         if ok and usable == false then
             return false, noMana and "no_resource" or "unusable"
         end
     end
 
-    -- Check range if spell has a target range check
-    if _G and _G.C_Spell and _G.C_Spell.IsSpellInRange then
-        local ok, inRange = pcall(_G.C_Spell.IsSpellInRange, spellIDOrName, "target")
-        if ok and not IsSecret(inRange) and (inRange == false or inRange == 0) then
-            return false, "out_of_range"
-        end
-    elseif _G and _G.IsSpellInRange then
-        local ok, inRange = pcall(_G.IsSpellInRange, spellIDOrName, "target")
-        if ok and (inRange == 0 or inRange == false) then
-            return false, "out_of_range"
+    -- Check range against "target" only when castLine doesn't redirect to @mouseover/@focus/@player/etc.
+    if not CastLineHasNonTargetUnit(castLine) then
+        if _G and _G.C_Spell and _G.C_Spell.IsSpellInRange then
+            local ok, inRange = pcall(_G.C_Spell.IsSpellInRange, query, "target")
+            if ok and not IsSecret(inRange) and (inRange == false or inRange == 0) then
+                return false, "out_of_range"
+            end
+        elseif _G and _G.IsSpellInRange and type(query) == "string" then
+            local ok, inRange = pcall(_G.IsSpellInRange, query, "target")
+            if ok and (inRange == 0 or inRange == false) then
+                return false, "out_of_range"
+            end
         end
     end
 
-    -- Check cooldown (and GCD)
-    local start, duration
+    -- Check cooldown (including GCD and paused-cooldown active buffs)
+    local start, duration, isEnabled
     if _G and _G.C_Spell and _G.C_Spell.GetSpellCooldown then
-        local ok, cd = pcall(_G.C_Spell.GetSpellCooldown, spellIDOrName)
+        local ok, cd = pcall(_G.C_Spell.GetSpellCooldown, query)
         if ok and type(cd) == "table" and not IsSecret(cd.startTime) and not IsSecret(cd.duration) then
             start = cd.startTime
             duration = cd.duration
+            isEnabled = cd.isEnabled
         end
     elseif _G and _G.GetSpellCooldown then
-        local ok, s, d = pcall(_G.GetSpellCooldown, spellIDOrName)
+        local ok, s, d, e = pcall(_G.GetSpellCooldown, query)
         if ok then
             start = s
             duration = d
+            isEnabled = (e ~= 0)
         end
     end
 
+    if isEnabled == false then
+        return false, "spell_cooldown"
+    end
+
     if start and duration and start > 0 and duration > 0 then
-        local remaining = (start + duration) - Compat.GetTime()
+        local remaining = (start + duration) - now
         if remaining > SPELL_QUEUE_GRACE then
             return false, "spell_cooldown"
         end

@@ -566,7 +566,10 @@ function Engine.EvaluateTrigger(entry, opts)
     end
 
     if not dryRun and entry.requireReady ~= false and readyFn then
-        local ready, readyReason = readyFn(entry.spellID or entry.spellName)
+        local ready, readyReason = readyFn(entry.spellName or entry.spellID, {
+            spellID = entry.spellID,
+            castLine = entry.macro and entry.macro.castLine,
+        })
         if not ready then
             return {
                 triggered = false,

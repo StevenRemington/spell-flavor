@@ -65,6 +65,7 @@ local suites = {
     "tests/test_engine.lua",
     "tests/test_macro_manager.lua",
     "tests/test_serializer.lua",
+    "tests/test_compat.lua",
 }
 
 for i = 1, #suites do
