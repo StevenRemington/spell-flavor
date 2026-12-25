@@ -2,7 +2,7 @@
 
 A lightweight, zero-dependency World of Warcraft addon that helps you author spell macros with randomized flavor phrases, configurable trigger probability, and anti-spam cooldowns.
 
-Supports **Retail**, **Classic Era / Anniversary**, and **Classic Progression** from a single codebase.
+Supports **WoW Forever (`_forever_`)**, **Retail**, **Classic Era / Anniversary**, and **Classic Progression** from a single codebase.
 
 ## Features
 
@@ -22,6 +22,7 @@ Supports **Retail**, **Classic Era / Anniversary**, and **Classic Progression** 
 
 Copy (or symlink) the `SpellFlavor/` folder into your World of Warcraft `AddOns` directory:
 
+- **WoW Forever**: `_forever_\Interface\AddOns\SpellFlavor`
 - **Retail**: `_retail_\Interface\AddOns\SpellFlavor`
 - **Classic Era / Anniversary**: `_classic_era_\Interface\AddOns\SpellFlavor` or `_anniversary_\Interface\AddOns\SpellFlavor`
 - **Classic Progression (MoP Classic)**: `_classic_\Interface\AddOns\SpellFlavor`

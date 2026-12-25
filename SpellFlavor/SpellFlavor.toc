@@ -1,4 +1,4 @@
-## Interface: 120105, 120100, 120005, 120001, 120000, 110207, 110205, 50504, 50503, 50500, 20506, 20505, 11509, 11508, 11507
+## Interface: 16001, 120200, 120107, 120105, 120100, 50504, 20506, 11509, 11508
 ## Title: SpellFlavor
 ## Notes: Author spell macros with randomized flavor phrases, custom trigger chance, and anti-spam cooldowns.
 ## Author: SpellFlavor Contributors
