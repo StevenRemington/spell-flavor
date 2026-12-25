@@ -1,0 +1,19 @@
+## Interface: 120105, 120100, 120005, 120001, 120000, 110207, 110205, 50504, 50503, 50500, 20506, 20505, 11509, 11508, 11507
+## Title: SpellFlavor
+## Notes: Author spell macros with randomized flavor phrases, custom trigger chance, and anti-spam cooldowns.
+## Author: SpellFlavor Contributors
+## Version: 1.0.0
+## IconTexture: Interface\Icons\INV_Misc_Book_09
+## SavedVariables: SpellFlavorDB
+## SavedVariablesPerCharacter: SpellFlavorCharDB
+## AddonCompartmentFunc: SpellFlavor_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: SpellFlavor_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: SpellFlavor_OnAddonCompartmentLeave
+
+Compat.lua
+Engine.lua
+MacroManager.lua
+SpellBook.lua
+Core.lua
+SpellPicker.lua
+UI.lua
