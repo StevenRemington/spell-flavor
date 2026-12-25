@@ -72,6 +72,16 @@ T.test("SanitizeChatText strips control chars and WoW escape sequences while kee
     T.assert_false(ok3)
 end)
 
+T.test("TruncateUTF8 never splits multi-byte UTF-8 codepoints", function()
+    -- 'é' is 2 bytes (0xC3 0xA9), '—' is 3 bytes (0xE2 0x80 0x94)
+    local s = "caf\195\169\226\128\148hi"
+    T.assert_eq(Engine.TruncateUTF8(s, 3), "caf")
+    T.assert_eq(Engine.TruncateUTF8(s, 4), "caf")       -- would split 'é'
+    T.assert_eq(Engine.TruncateUTF8(s, 5), "caf\195\169")
+    T.assert_eq(Engine.TruncateUTF8(s, 7), "caf\195\169") -- would split '—'
+    T.assert_eq(Engine.TruncateUTF8(s, 8), "caf\195\169\226\128\148")
+end)
+
 T.test("ParseBulkPhrases parses multi-line text and reports oversized lines", function()
     local input = "First line!\r\n\n  Second line  \n" .. string.rep("z", 260) .. "\nThird line"
     local added, errs = Engine.ParseBulkPhrases(input)

@@ -56,6 +56,37 @@ function Engine.Trim(str)
     return (str:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+function Engine.TruncateUTF8(str, maxBytes)
+    if type(str) ~= "string" or maxBytes <= 0 then
+        return ""
+    end
+    if #str <= maxBytes then
+        return str
+    end
+    local i = 1
+    local lastValid = 0
+    local len = #str
+    while i <= len do
+        local b = str:byte(i)
+        local charLen
+        if b < 128 then
+            charLen = 1
+        elseif b < 224 then
+            charLen = 2
+        elseif b < 240 then
+            charLen = 3
+        else
+            charLen = 4
+        end
+        if (i + charLen - 1) > maxBytes then
+            break
+        end
+        lastValid = i + charLen - 1
+        i = i + charLen
+    end
+    return str:sub(1, lastValid)
+end
+
 function Engine.NormalizeKey(spellName)
     local cleaned = Engine.Trim(spellName):lower()
     cleaned = cleaned:gsub("[^a-z0-9]+", "_")
@@ -283,7 +314,7 @@ function Engine.ExpandTokens(phrase, entry, unitNameFn)
 
     local expanded = phrase:gsub("%%([tTfFsSpP])", Lookup)
     if #expanded > Engine.MAX_PHRASE_BYTES then
-        expanded = expanded:sub(1, Engine.MAX_PHRASE_BYTES)
+        expanded = Engine.TruncateUTF8(expanded, Engine.MAX_PHRASE_BYTES)
     end
     return expanded
 end
@@ -302,10 +333,12 @@ function Engine.CreateSpellEntry(params, existingSpells, defaults)
     end
 
     local macroName
-    if ns.MacroManager and ns.MacroManager.DefaultMacroName then
+    if ns.MacroManager and ns.MacroManager.GenerateUniqueMacroName then
+        macroName = ns.MacroManager.GenerateUniqueMacroName(spellName, existingSpells)
+    elseif ns.MacroManager and ns.MacroManager.DefaultMacroName then
         macroName = ns.MacroManager.DefaultMacroName(spellName)
     else
-        macroName = ("SF: " .. spellName):sub(1, 16)
+        macroName = Engine.TruncateUTF8("SF: " .. spellName, 16)
     end
 
     local castLine

@@ -22,6 +22,13 @@ local function GetAPI(api)
     return api or ns.Compat
 end
 
+local function Truncate(str, maxBytes)
+    if ns.Engine and ns.Engine.TruncateUTF8 then
+        return ns.Engine.TruncateUTF8(str, maxBytes)
+    end
+    return str:sub(1, maxBytes)
+end
+
 function MacroManager.SanitizeMacroName(name, fallbackSpellName)
     local cleaned = Trim((type(name) == "string" and name or ""):gsub("[\r\n]+", " "))
     if cleaned == "" then
@@ -32,13 +39,53 @@ function MacroManager.SanitizeMacroName(name, fallbackSpellName)
         cleaned = "SF: " .. fallback
     end
     if #cleaned > MacroManager.MAX_NAME_LENGTH then
-        cleaned = Trim(cleaned:sub(1, MacroManager.MAX_NAME_LENGTH))
+        cleaned = Trim(Truncate(cleaned, MacroManager.MAX_NAME_LENGTH))
     end
     return cleaned
 end
 
 function MacroManager.DefaultMacroName(spellName)
     return MacroManager.SanitizeMacroName("", spellName)
+end
+
+function MacroManager.GenerateUniqueMacroName(spellName, existingSpells)
+    local base = MacroManager.DefaultMacroName(spellName)
+    if type(existingSpells) ~= "table" then
+        return base
+    end
+
+    local used = {}
+    for _, entry in pairs(existingSpells) do
+        if type(entry) == "table" and entry.macro and type(entry.macro.name) == "string" then
+            used[entry.macro.name:lower()] = true
+        end
+    end
+
+    if not used[base:lower()] then
+        return base
+    end
+
+    local suffix = 2
+    while true do
+        local tag = " " .. tostring(suffix)
+        local stem = Trim(Truncate(base, MacroManager.MAX_NAME_LENGTH - #tag))
+        local candidate = stem .. tag
+        if not used[candidate:lower()] then
+            return candidate
+        end
+        suffix = suffix + 1
+    end
+end
+
+function MacroManager.IsSpellFlavorMacro(body)
+    if type(body) ~= "string" then
+        return false
+    end
+    local lower = body:lower()
+    return (lower:find("^/sf%s") ~= nil)
+        or (lower:find("\n/sf%s") ~= nil)
+        or (lower:find("^/spellflavor%s") ~= nil)
+        or (lower:find("\n/spellflavor%s") ~= nil)
 end
 
 function MacroManager.DefaultCastLine(spellName)
@@ -143,6 +190,10 @@ function MacroManager.GetSyncStatus(entry, api)
         return "SYNCED", idx, body
     end
 
+    if not MacroManager.IsSpellFlavorMacro(existingBody) then
+        return "CONFLICT", idx, body
+    end
+
     return "OUT_OF_SYNC", idx, body
 end
 
@@ -168,9 +219,12 @@ function MacroManager.SaveMacro(entry, api)
     end
 
     local perChar = entry.macro.perCharacter and true or false
-    local existingIdx = MacroManager.FindMacroInScope(macroName, perChar, api)
+    local existingIdx, _, _, existingBody = MacroManager.FindMacroInScope(macroName, perChar, api)
 
     if existingIdx then
+        if not MacroManager.IsSpellFlavorMacro(existingBody) then
+            return false, string.format("Macro '%s' already exists and is not managed by SpellFlavor. Rename this macro first.", macroName)
+        end
         local updatedIdx = api.EditMacro(existingIdx, macroName, MacroManager.DEFAULT_ICON, body)
         return true, "updated", updatedIdx or existingIdx
     end
@@ -208,24 +262,38 @@ function MacroManager.SyncAllMacros(entries, api)
         failed = {},
     }
 
+    local seenTargets = {}
+
     for i = 1, #(entries or {}) do
         local entry = entries[i]
-        local status = MacroManager.GetSyncStatus(entry, api)
-        if status == "SYNCED" then
-            summary.alreadySynced = summary.alreadySynced + 1
+        local macroName = MacroManager.SanitizeMacroName(entry.macro and entry.macro.name, entry.spellName)
+        local perChar = entry.macro and entry.macro.perCharacter and true or false
+        local targetKey = (perChar and "C:" or "A:") .. macroName:lower()
+
+        if seenTargets[targetKey] then
+            summary.failed[#summary.failed + 1] = {
+                spellName = entry.spellName or entry.key or "?",
+                reason = string.format("Duplicate macro name '%s' conflicts with %s.", macroName, seenTargets[targetKey]),
+            }
         else
-            local ok, actionOrErr = MacroManager.SaveMacro(entry, api)
-            if ok then
-                if actionOrErr == "created" then
-                    summary.created = summary.created + 1
-                else
-                    summary.updated = summary.updated + 1
-                end
+            seenTargets[targetKey] = entry.spellName or entry.key or "?"
+            local status = MacroManager.GetSyncStatus(entry, api)
+            if status == "SYNCED" then
+                summary.alreadySynced = summary.alreadySynced + 1
             else
-                summary.failed[#summary.failed + 1] = {
-                    spellName = entry.spellName or entry.key or "?",
-                    reason = actionOrErr or "Failed",
-                }
+                local ok, actionOrErr = MacroManager.SaveMacro(entry, api)
+                if ok then
+                    if actionOrErr == "created" then
+                        summary.created = summary.created + 1
+                    else
+                        summary.updated = summary.updated + 1
+                    end
+                else
+                    summary.failed[#summary.failed + 1] = {
+                        spellName = entry.spellName or entry.key or "?",
+                        reason = actionOrErr or "Failed",
+                    }
+                end
             end
         end
     end
@@ -244,9 +312,12 @@ function MacroManager.DeleteLinkedMacro(entry, api)
 
     local macroName = MacroManager.SanitizeMacroName(entry.macro.name, entry.spellName)
     local perChar = entry.macro.perCharacter and true or false
-    local idx = MacroManager.FindMacroInScope(macroName, perChar, api)
+    local idx, _, _, existingBody = MacroManager.FindMacroInScope(macroName, perChar, api)
     if not idx then
         return false, "Macro not found."
+    end
+    if not MacroManager.IsSpellFlavorMacro(existingBody) then
+        return false, string.format("Refusing to delete non-SpellFlavor macro '%s'.", macroName)
     end
 
     api.DeleteMacro(idx)

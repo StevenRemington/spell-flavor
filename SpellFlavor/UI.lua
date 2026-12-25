@@ -1564,6 +1564,8 @@ function UI:RefreshSpellList()
             row.statusDot:SetText("|cff44dd66*|r")
         elseif status == "OUT_OF_SYNC" then
             row.statusDot:SetText("|cffffcc33*|r")
+        elseif status == "CONFLICT" or status == "INVALID" then
+            row.statusDot:SetText("|cffff4444*|r")
         else
             row.statusDot:SetText("|cff666670*|r")
         end
@@ -1737,6 +1739,10 @@ function UI:RefreshMacroState()
         self.edSyncBadge:SetText("|cffffcc33Out of Sync|r")
         self.edSaveMacroBtn:SetText("Update Macro")
         self.edSaveMacroBtn:Enable()
+    elseif status == "CONFLICT" then
+        self.edSyncBadge:SetText("|cffff4444Name Conflict|r")
+        self.edSaveMacroBtn:SetText("Create Macro")
+        self.edSaveMacroBtn:Disable()
     elseif status == "INVALID" then
         self.edSyncBadge:SetText("|cffff4444Macro Too Long|r")
         self.edSaveMacroBtn:SetText("Create Macro")

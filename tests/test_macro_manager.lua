@@ -172,8 +172,8 @@ T.test("SyncAllMacros creates missing, updates stale, skips synced, and reports 
         macro = { name = "SF: Blink", perCharacter = true, castLine = "/cast Blink" },
     }
 
-    -- Pre-create e1 with outdated body
-    api.CreateMacro("SF: Fireball", "INV_MISC_QUESTIONMARK", "#showtooltip\n/cast Fireball", true)
+    -- Pre-create e1 with an outdated v1 SpellFlavor body
+    api.CreateMacro("SF: Fireball", "INV_MISC_QUESTIONMARK", "#showtooltip\n/cast Fireball\n/sf fireball", true)
 
     local ok, summary = MacroManager.SyncAllMacros({ e1, e2, e3 }, api)
     T.assert_true(ok)
@@ -195,4 +195,48 @@ T.test("SyncAllMacros creates missing, updates stale, skips synced, and reports 
     local okCombat, sumCombat = MacroManager.SyncAllMacros({ e1 }, api)
     T.assert_false(okCombat)
     T.assert_true(sumCombat.error ~= nil)
+end)
+
+T.test("GenerateUniqueMacroName prevents prefix collisions like Power Word spells", function()
+    local existing = {}
+    local pwf = ns.Engine.CreateSpellEntry({ spellName = "Power Word: Fortitude" }, existing)
+    existing[pwf.key] = pwf
+    local pws = ns.Engine.CreateSpellEntry({ spellName = "Power Word: Shield" }, existing)
+    existing[pws.key] = pws
+    local pwb = ns.Engine.CreateSpellEntry({ spellName = "Power Word: Barrier" }, existing)
+
+    T.assert_true(pwf.macro.name ~= pws.macro.name, "Fortitude and Shield must get distinct macro names")
+    T.assert_true(pws.macro.name ~= pwb.macro.name, "Shield and Barrier must get distinct macro names")
+    T.assert_true(#pwf.macro.name <= 16 and #pws.macro.name <= 16 and #pwb.macro.name <= 16)
+end)
+
+T.test("SaveMacro, DeleteLinkedMacro, and SyncAllMacros protect unrelated macros and flag duplicates", function()
+    local api = CreateMockMacroAPI()
+    -- Player's unrelated custom macro
+    api.CreateMacro("Fireball", "INV_MISC_QUESTIONMARK", "#showtooltip\n/cast Fireball", true)
+
+    local entry = {
+        key = "fireball",
+        spellName = "Fireball",
+        macro = { name = "Fireball", perCharacter = true, castLine = "/cast Fireball" },
+    }
+
+    T.assert_eq(MacroManager.GetSyncStatus(entry, api), "CONFLICT")
+    local okSave, errSave = MacroManager.SaveMacro(entry, api)
+    T.assert_false(okSave)
+    T.assert_true(errSave:find("not managed by SpellFlavor") ~= nil)
+
+    local okDel, errDel = MacroManager.DeleteLinkedMacro(entry, api)
+    T.assert_false(okDel)
+    T.assert_true(errDel:find("Refusing to delete") ~= nil)
+    T.assert_eq(#api.charMacros, 1)
+
+    -- Duplicate macro names across two SpellFlavor entries fail cleanly in SyncAllMacros
+    local d1 = { key = "a", spellName = "Spell A", macro = { name = "SF: Shared", perCharacter = true, castLine = "/cast Spell A" } }
+    local d2 = { key = "b", spellName = "Spell B", macro = { name = "SF: Shared", perCharacter = true, castLine = "/cast Spell B" } }
+    local okSync, summary = MacroManager.SyncAllMacros({ d1, d2 }, api)
+    T.assert_true(okSync)
+    T.assert_eq(summary.created, 1)
+    T.assert_eq(#summary.failed, 1)
+    T.assert_true(summary.failed[1].reason:find("Duplicate") ~= nil)
 end)
