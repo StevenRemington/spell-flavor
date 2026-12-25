@@ -52,9 +52,10 @@ function MinimapButton:UpdatePosition()
         x = cos * radius
         y = sin * radius
     else
-        local diag = math.sqrt(2 * radius * radius) - 10
-        x = math.max(-radius, math.min(radius, cos * diag))
-        y = math.max(-radius, math.min(radius, sin * diag))
+        local maxAxis = math.max(math.abs(cos), math.abs(sin))
+        local scale = (maxAxis > 0) and (radius / maxAxis) or radius
+        x = cos * scale
+        y = sin * scale
     end
 
     self.button:ClearAllPoints()
