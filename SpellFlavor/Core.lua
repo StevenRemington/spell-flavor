@@ -2,18 +2,33 @@ local addonName, ns = ...
 ns = ns or {}
 
 ns.name = addonName or "SpellFlavor"
-ns.version = "1.0.0"
+ns.version = "2.0.0"
 
-local SCHEMA_VERSION = 1
+local SCHEMA_VERSION = 2
 
 local DEFAULT_DB = {
     schemaVersion = SCHEMA_VERSION,
+    muted = false,
     defaults = {
         chance = ns.Engine.DEFAULT_CHANCE,
         channel = ns.Engine.DEFAULT_CHANNEL,
         cooldown = ns.Engine.DEFAULT_COOLDOWN,
         perCharacterMacro = true,
+        requireReady = true,
+        noRepeat = true,
     },
+    quietZones = {
+        raid = false,
+        dungeon = false,
+        pvp = false,
+        city = false,
+        stealthed = true,
+    },
+    minimap = {
+        show = true,
+        angle = 220,
+    },
+    presets = {},
     windowPosition = {
         point = "CENTER",
         relativePoint = "CENTER",
@@ -57,7 +72,7 @@ function ns:InitDB()
         SpellFlavorCharDB.spells = {}
     end
 
-    -- Normalize loaded entries so older/edited data stays valid
+    -- Normalize loaded spell entries and migrate v1 entries cleanly
     for key, entry in pairs(SpellFlavorCharDB.spells) do
         if type(entry) == "table" then
             entry.key = entry.key or key
@@ -69,6 +84,15 @@ function ns:InitDB()
             entry.chance = ns.Engine.ClampChance(entry.chance)
             entry.channel = ns.Engine.SanitizeChannel(entry.channel)
             entry.cooldown = ns.Engine.ClampCooldown(entry.cooldown)
+            if entry.requireReady == nil then
+                entry.requireReady = true
+            end
+            if entry.noRepeat == nil then
+                entry.noRepeat = true
+            end
+            if entry.fallbackToSay == nil then
+                entry.fallbackToSay = false
+            end
             if type(entry.phrases) ~= "table" then
                 entry.phrases = {}
             end
@@ -92,6 +116,32 @@ function ns:InitDB()
 
     self.db = SpellFlavorDB
     self.charDB = SpellFlavorCharDB
+end
+
+function ns:IsMuted()
+    return self.db and self.db.muted and true or false
+end
+
+function ns:SetMuted(val, silent)
+    if not self.db then return end
+    self.db.muted = val and true or false
+    if not silent then
+        if self.db.muted then
+            self:Print("Global mute |cffff5555ENABLED|r — flavor phrases are silenced.")
+        else
+            self:Print("Global mute |cff44dd66DISABLED|r — flavor phrases are active.")
+        end
+    end
+    if self.UI and self.UI.RefreshHeaderState then
+        self.UI:RefreshHeaderState()
+    end
+    if self.MinimapButton and self.MinimapButton.Refresh then
+        self.MinimapButton:Refresh()
+    end
+end
+
+function ns:ToggleMute(silent)
+    self:SetMuted(not self:IsMuted(), silent)
 end
 
 function ns:GetSpell(key)
@@ -151,7 +201,136 @@ function ns:RemoveSpell(key, deleteMacro)
 
     self.charDB.spells[key] = nil
     ns.Engine.ResetCooldown(key)
+    ns.Engine.ResetShuffleBag(key)
     return true, macroErr
+end
+
+-- Cross-character account-wide presets
+function ns:GetSortedPresets()
+    local list = {}
+    if not (self.db and self.db.presets) then
+        return list
+    end
+    for name, preset in pairs(self.db.presets) do
+        list[#list + 1] = { name = name, data = preset }
+    end
+    table.sort(list, function(a, b)
+        return a.name:lower() < b.name:lower()
+    end)
+    return list
+end
+
+function ns:SavePreset(presetName, entry)
+    if not (self.db and entry) then
+        return false, "Nothing to save."
+    end
+    local cleanName = ns.Engine.Trim(presetName or "")
+    if cleanName == "" then
+        return false, "Preset name cannot be empty."
+    end
+
+    local phrases = ns.Engine.GetValidPhrases(entry.phrases)
+    self.db.presets[cleanName] = {
+        name = cleanName,
+        spellName = entry.spellName,
+        chance = ns.Engine.ClampChance(entry.chance),
+        channel = ns.Engine.SanitizeChannel(entry.channel),
+        cooldown = ns.Engine.ClampCooldown(entry.cooldown),
+        requireReady = entry.requireReady ~= false,
+        noRepeat = entry.noRepeat ~= false,
+        fallbackToSay = entry.fallbackToSay and true or false,
+        phrases = phrases,
+    }
+    return true
+end
+
+function ns:ApplyPresetToSpell(presetName, entry, appendPhrases)
+    if not (self.db and self.db.presets and entry) then
+        return false, "Invalid preset or spell."
+    end
+    local preset = self.db.presets[presetName]
+    if not preset then
+        return false, "Preset not found."
+    end
+
+    entry.chance = ns.Engine.ClampChance(preset.chance)
+    entry.channel = ns.Engine.SanitizeChannel(preset.channel)
+    entry.cooldown = ns.Engine.ClampCooldown(preset.cooldown)
+    entry.requireReady = preset.requireReady ~= false
+    entry.noRepeat = preset.noRepeat ~= false
+    entry.fallbackToSay = preset.fallbackToSay and true or false
+
+    local copy = ns.Engine.GetValidPhrases(preset.phrases)
+    if appendPhrases then
+        for i = 1, #copy do
+            entry.phrases[#entry.phrases + 1] = copy[i]
+        end
+    else
+        entry.phrases = copy
+    end
+    ns.Engine.ResetShuffleBag(entry.key)
+    return true
+end
+
+function ns:DeletePreset(presetName)
+    if self.db and self.db.presets and presetName then
+        self.db.presets[presetName] = nil
+        return true
+    end
+    return false
+end
+
+-- Import parsed spells into current character (updates matching spellName or adds new)
+function ns:ImportSpells(payloads, replaceMatching)
+    if not self.charDB or type(payloads) ~= "table" then
+        return 0, 0
+    end
+
+    local byLowerName = {}
+    for _, existing in pairs(self.charDB.spells) do
+        byLowerName[(existing.spellName or ""):lower()] = existing
+    end
+
+    local imported = 0
+    local updated = 0
+    local firstKey = nil
+
+    for i = 1, #payloads do
+        local p = payloads[i]
+        local lower = (p.spellName or ""):lower()
+        local existing = replaceMatching and byLowerName[lower] or nil
+        if existing then
+            existing.chance = ns.Engine.ClampChance(p.chance)
+            existing.channel = ns.Engine.SanitizeChannel(p.channel)
+            existing.cooldown = ns.Engine.ClampCooldown(p.cooldown)
+            existing.requireReady = p.requireReady ~= false
+            existing.noRepeat = p.noRepeat ~= false
+            existing.fallbackToSay = p.fallbackToSay and true or false
+            existing.phrases = ns.Engine.GetValidPhrases(p.phrases)
+            if p.castLine and ns.Engine.Trim(p.castLine) ~= "" then
+                existing.macro.castLine = ns.Engine.Trim(p.castLine)
+            end
+            ns.Engine.ResetShuffleBag(existing.key)
+            updated = updated + 1
+            firstKey = firstKey or existing.key
+        else
+            local info = ns.Compat.GetSpellInfo(p.spellName)
+            p.spellID = (info and info.spellID) or p.spellID
+            p.icon = (info and info.icon) or p.icon or 134400
+            local created = self:AddSpell(p)
+            if created then
+                imported = imported + 1
+                firstKey = firstKey or created.key
+            end
+        end
+    end
+
+    return imported, updated, firstKey
+end
+
+function ns:SyncAllMacros()
+    local ok, summary = ns.MacroManager.SyncAllMacros(self:GetSortedSpells())
+    return ok, summary
 end
 
 function ns:TriggerSpell(key)
@@ -159,7 +338,10 @@ function ns:TriggerSpell(key)
     if not entry then
         return nil
     end
-    return ns.Engine.EvaluateTrigger(entry)
+    return ns.Engine.EvaluateTrigger(entry, {
+        muted = self:IsMuted(),
+        quietZones = self.db and self.db.quietZones,
+    })
 end
 
 function ns:TestSpell(key, forceSpeak)
@@ -177,7 +359,7 @@ function ns:TestSpell(key, forceSpeak)
 
     if forceSpeak then
         local idx = math.random(1, #validPhrases)
-        local phrase = validPhrases[idx]
+        local phrase = ns.Engine.ExpandTokens(validPhrases[idx], entry)
         local label = ns.Engine.CHANNEL_LABELS[entry.channel] or entry.channel
         self:Print(string.format("Preview [%s] (%s): %s", label, entry.spellName, phrase))
         return
@@ -210,9 +392,11 @@ end
 function ns:PrintHelp()
     self:Print("Commands:")
     self:Print("  /sf — Open or close the SpellFlavor window")
-    self:Print("  /sf <key> — Trigger a configured spell's flavor phrase (used inside macros)")
+    self:Print("  /sf mute | unmute — Toggle or set global mute")
+    self:Print("  /sf sync — Sync all configured spell macros")
+    self:Print("  /sf minimap — Show or hide the minimap button")
     self:Print("  /sf test <key> — Simulate a roll locally without sending public chat")
-    self:Print("  /sf help — Show this help message")
+    self:Print("  /sf <key> — Trigger a configured spell's flavor phrase (used inside macros)")
 end
 
 function ns:HandleSlashCommand(msg)
@@ -229,6 +413,41 @@ function ns:HandleSlashCommand(msg)
 
     if lowerCmd == "help" or lowerCmd == "?" then
         self:PrintHelp()
+    elseif lowerCmd == "mute" then
+        local arg = ns.Engine.Trim(rest or ""):lower()
+        if arg == "on" then
+            self:SetMuted(true)
+        elseif arg == "off" then
+            self:SetMuted(false)
+        else
+            self:ToggleMute()
+        end
+    elseif lowerCmd == "unmute" then
+        self:SetMuted(false)
+    elseif lowerCmd == "minimap" then
+        if self.db and self.db.minimap then
+            self.db.minimap.show = not self.db.minimap.show
+            if self.MinimapButton and self.MinimapButton.Refresh then
+                self.MinimapButton:Refresh()
+            end
+            self:Print("Minimap button " .. (self.db.minimap.show and "shown." or "hidden."))
+        end
+    elseif lowerCmd == "sync" then
+        local ok, summary = self:SyncAllMacros()
+        if not ok then
+            self:Print(summary.error or "Failed to sync macros.")
+        else
+            self:Print(string.format(
+                "Sync complete: %d created, %d updated, %d already up to date%s.",
+                summary.created,
+                summary.updated,
+                summary.alreadySynced,
+                (#summary.failed > 0) and (", " .. #summary.failed .. " failed") or ""
+            ))
+            if self.UI and self.UI.RefreshMacroState then
+                self.UI:RefreshMacroState()
+            end
+        end
     elseif lowerCmd == "test" then
         local key = ns.Engine.Trim(rest or "")
         if key == "" then
@@ -255,7 +474,7 @@ function ns:RegisterSettingsLauncher()
     desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
     desc:SetWidth(520)
     desc:SetJustifyH("LEFT")
-    desc:SetText("Author spell macros with randomized flavor phrases, custom trigger chance, and anti-spam cooldowns. Type /sf or click below to open the editor.")
+    desc:SetText("Author spell macros with randomized flavor phrases, quiet zone filters, presets, and anti-spam cooldowns. Type /sf or click below to open the editor.")
 
     local openBtn = _G.CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     openBtn:SetSize(180, 28)
@@ -271,8 +490,10 @@ function ns:RegisterSettingsLauncher()
 end
 
 -- AddOn Compartment callbacks (global functions referenced in SpellFlavor.toc)
-function SpellFlavor_OnAddonCompartmentClick()
-    if ns.UI and ns.UI.Toggle then
+function SpellFlavor_OnAddonCompartmentClick(_, buttonName)
+    if buttonName == "RightButton" then
+        ns:ToggleMute()
+    elseif ns.UI and ns.UI.Toggle then
         ns.UI:Toggle()
     end
 end
@@ -281,8 +502,13 @@ function SpellFlavor_OnAddonCompartmentEnter(_, menuButtonFrame)
     if _G and _G.GameTooltip then
         _G.GameTooltip:SetOwner(menuButtonFrame, "ANCHOR_LEFT")
         _G.GameTooltip:SetText("SpellFlavor", 1, 1, 1)
-        _G.GameTooltip:AddLine("Click to open the SpellFlavor macro editor.", 0.8, 0.8, 0.8)
-        _G.GameTooltip:AddLine("Slash command: /sf", 0.5, 0.8, 1)
+        _G.GameTooltip:AddLine("Left-click: Open editor", 0.85, 0.85, 0.85)
+        _G.GameTooltip:AddLine("Right-click: Toggle global mute", 0.85, 0.85, 0.85)
+        if ns:IsMuted() then
+            _G.GameTooltip:AddLine("Status: MUTED", 1, 0.35, 0.35)
+        else
+            _G.GameTooltip:AddLine("Status: Active", 0.35, 1, 0.45)
+        end
         _G.GameTooltip:Show()
     end
 end
@@ -305,6 +531,9 @@ if _G and _G.CreateFrame then
         if event == "ADDON_LOADED" and arg1 == ns.name then
             ns:InitDB()
             ns:RegisterSettingsLauncher()
+            if ns.MinimapButton and ns.MinimapButton.Init then
+                ns.MinimapButton:Init()
+            end
 
             _G.SLASH_SPELLFLAVOR1 = "/sf"
             _G.SLASH_SPELLFLAVOR2 = "/spellflavor"

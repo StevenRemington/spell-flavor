@@ -1,8 +1,8 @@
 ## Interface: 16001, 120200, 120107, 120105, 120100, 50504, 20506, 11509, 11508
 ## Title: SpellFlavor
-## Notes: Author spell macros with randomized flavor phrases, custom trigger chance, and anti-spam cooldowns.
+## Notes: Author spell macros with randomized flavor phrases, custom trigger chance, quiet zone filters, presets, and anti-spam cooldowns.
 ## Author: SpellFlavor Contributors
-## Version: 1.0.0
+## Version: 2.0.0
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
 ## SavedVariables: SpellFlavorDB
 ## SavedVariablesPerCharacter: SpellFlavorCharDB
@@ -13,7 +13,9 @@
 Compat.lua
 Engine.lua
 MacroManager.lua
+Serializer.lua
 SpellBook.lua
 Core.lua
+MinimapButton.lua
 SpellPicker.lua
 UI.lua

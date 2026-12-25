@@ -5,6 +5,14 @@ local Compat = {}
 ns.Compat = Compat
 
 local DEFAULT_ICON = 134400 -- INV_Misc_QuestionMark
+local SPELL_QUEUE_GRACE = 0.2 -- seconds
+
+local function IsSecret(val)
+    if _G and _G.issecretvalue then
+        return _G.issecretvalue(val) and true or false
+    end
+    return false
+end
 
 function Compat.GetTime()
     if _G and _G.GetTime then
@@ -33,8 +41,8 @@ function Compat.GetSpellInfo(spellIDOrName)
     end
 
     if _G and _G.C_Spell and _G.C_Spell.GetSpellInfo then
-        local info = _G.C_Spell.GetSpellInfo(spellIDOrName)
-        if info and info.name then
+        local ok, info = pcall(_G.C_Spell.GetSpellInfo, spellIDOrName)
+        if ok and info and info.name then
             return {
                 name = info.name,
                 icon = info.iconID or DEFAULT_ICON,
@@ -60,7 +68,8 @@ end
 
 function Compat.IsSpellPassive(spellID, slot, bookType)
     if _G and _G.C_Spell and _G.C_Spell.IsSpellPassive and spellID then
-        return _G.C_Spell.IsSpellPassive(spellID) and true or false
+        local ok, res = pcall(_G.C_Spell.IsSpellPassive, spellID)
+        return ok and res and true or false
     end
     if _G and _G.IsPassiveSpell then
         if slot and bookType then
@@ -71,6 +80,138 @@ function Compat.IsSpellPassive(spellID, slot, bookType)
         end
     end
     return false
+end
+
+-- Returns: isReady (boolean), reason (string|nil)
+function Compat.IsSpellReady(spellIDOrName)
+    if not spellIDOrName then
+        return true, nil
+    end
+
+    -- Check if player is currently casting or channeling another spell
+    if _G and _G.UnitCastingInfo then
+        local ok, castName = pcall(_G.UnitCastingInfo, "player")
+        if ok and castName and not IsSecret(castName) then
+            return false, "casting"
+        end
+    end
+    if _G and _G.UnitChannelInfo then
+        local ok, chanName = pcall(_G.UnitChannelInfo, "player")
+        if ok and chanName and not IsSecret(chanName) then
+            return false, "channeling"
+        end
+    end
+
+    -- Check usability (mana/rage/energy, form, etc.)
+    if _G and _G.C_Spell and _G.C_Spell.IsSpellUsable then
+        local ok, usable, noMana = pcall(_G.C_Spell.IsSpellUsable, spellIDOrName)
+        if ok and not IsSecret(usable) and usable == false then
+            return false, noMana and "no_resource" or "unusable"
+        end
+    elseif _G and _G.IsUsableSpell then
+        local ok, usable, noMana = pcall(_G.IsUsableSpell, spellIDOrName)
+        if ok and usable == false then
+            return false, noMana and "no_resource" or "unusable"
+        end
+    end
+
+    -- Check range if spell has a target range check
+    if _G and _G.C_Spell and _G.C_Spell.IsSpellInRange then
+        local ok, inRange = pcall(_G.C_Spell.IsSpellInRange, spellIDOrName, "target")
+        if ok and not IsSecret(inRange) and (inRange == false or inRange == 0) then
+            return false, "out_of_range"
+        end
+    elseif _G and _G.IsSpellInRange then
+        local ok, inRange = pcall(_G.IsSpellInRange, spellIDOrName, "target")
+        if ok and (inRange == 0 or inRange == false) then
+            return false, "out_of_range"
+        end
+    end
+
+    -- Check cooldown (and GCD)
+    local start, duration
+    if _G and _G.C_Spell and _G.C_Spell.GetSpellCooldown then
+        local ok, cd = pcall(_G.C_Spell.GetSpellCooldown, spellIDOrName)
+        if ok and type(cd) == "table" and not IsSecret(cd.startTime) and not IsSecret(cd.duration) then
+            start = cd.startTime
+            duration = cd.duration
+        end
+    elseif _G and _G.GetSpellCooldown then
+        local ok, s, d = pcall(_G.GetSpellCooldown, spellIDOrName)
+        if ok then
+            start = s
+            duration = d
+        end
+    end
+
+    if start and duration and start > 0 and duration > 0 then
+        local remaining = (start + duration) - Compat.GetTime()
+        if remaining > SPELL_QUEUE_GRACE then
+            return false, "spell_cooldown"
+        end
+    end
+
+    return true, nil
+end
+
+function Compat.GetUnitName(unit)
+    if not (_G and _G.UnitName) then
+        return nil
+    end
+    local ok, name = pcall(_G.UnitName, unit)
+    if ok and type(name) == "string" and name ~= "" and not IsSecret(name) then
+        return name
+    end
+    return nil
+end
+
+function Compat.GetPlayerContext()
+    local instanceType = "none"
+    if _G and _G.IsInInstance then
+        local ok, _, iType = pcall(_G.IsInInstance)
+        if ok and type(iType) == "string" then
+            instanceType = iType
+        end
+    end
+
+    local isResting = false
+    if _G and _G.IsResting then
+        local ok, val = pcall(_G.IsResting)
+        isResting = ok and val and true or false
+    end
+
+    local isStealthed = false
+    if _G and _G.IsStealthed then
+        local ok, val = pcall(_G.IsStealthed)
+        isStealthed = ok and val and true or false
+    end
+
+    local inRaid = false
+    if _G and _G.IsInRaid then
+        local ok, val = pcall(_G.IsInRaid)
+        inRaid = ok and val and true or false
+    end
+
+    local inGroup = false
+    if _G and _G.IsInGroup then
+        local ok, val = pcall(_G.IsInGroup)
+        inGroup = ok and val and true or false
+    end
+
+    local inInstanceGroup = false
+    if _G and _G.IsInGroup and _G.LE_PARTY_CATEGORY_INSTANCE then
+        local ok, val = pcall(_G.IsInGroup, _G.LE_PARTY_CATEGORY_INSTANCE)
+        inInstanceGroup = ok and val and true or false
+    end
+
+    return {
+        instanceType = instanceType,
+        isResting = isResting,
+        isStealthed = isStealthed,
+        inRaid = inRaid,
+        inGroup = inGroup,
+        inInstanceGroup = inInstanceGroup,
+    }
 end
 
 function Compat.SendChatMessage(message, channel)
@@ -178,7 +319,7 @@ end
 function Compat.GetPlayerSpellbookSpells()
     local byName = {}
 
-    -- Retail 11.0+ SpellBook API
+    -- Retail / Modern Engine SpellBook API
     if _G and _G.C_SpellBook and _G.C_SpellBook.GetNumSpellBookSkillLines then
         local playerBank = _G.Enum and _G.Enum.SpellBookSpellBank and _G.Enum.SpellBookSpellBank.Player or 0
         local spellTypeEnum = _G.Enum and _G.Enum.SpellBookItemType or {}
@@ -223,7 +364,7 @@ function Compat.GetPlayerSpellbookSpells()
                 end
             end
         end
-    -- Classic Era / Anniversary / Classic Progression SpellBook API
+    -- Classic SpellBook API
     elseif _G and _G.GetNumSpellTabs and _G.GetSpellTabInfo then
         local bookType = _G.BOOKTYPE_SPELL or "spell"
         local numTabs = _G.GetNumSpellTabs() or 0

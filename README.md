@@ -1,26 +1,35 @@
 # SpellFlavor
 
-A lightweight, zero-dependency World of Warcraft addon that helps you author spell macros with randomized flavor phrases, configurable trigger probability, and anti-spam cooldowns.
+A lightweight, zero-dependency World of Warcraft addon that helps you author spell macros with randomized flavor phrases, configurable trigger probability, quiet zone filters, presets, and anti-spam cooldowns.
 
 Supports **WoW Forever (`_forever_`)**, **Retail**, **Classic Era / Anniversary**, and **Classic Progression** from a single codebase.
 
 ## Features
 
 - **Spellbook Picker**: Browse and filter active spells directly from your character's spellbook, or enter custom spell names manually.
-- **Unlimited Flavor Phrases**: Add, edit, and remove as many flavor phrases per spell as you like (without hitting WoW's 255-character macro limit).
-- **Configurable Trigger Chance (`0–100%`)**: Set the exact percentage chance that any phrase is spoken when you cast the spell.
-- **Chat Channel Selection**: Output phrases to **Say (`/s`)**, **Yell (`/y`)**, or **Emote (`/e`)**.
-- **Anti-Spam Cooldown**: Per-spell cooldown (in seconds) prevents chat spam when mashing spell buttons.
-- **One-Click Macro Authoring**:
-  - Generates clean `#showtooltip` macros with an editable cast line (supporting conditionals like `[@mouseover,harm,nodead][]` and Classic spell ranks).
-  - Supports both **Character-specific** (18 slots) and **Account-wide** (120 slots) macros with live slot counters.
-  - Includes a **draggable macro icon** directly inside the addon UI so you can drop macros straight onto your action bars.
-  - Automatically guards against combat lockdown (`InCombatLockdown()`).
-- **Local Test Preview**: Test phrases and simulate percentage rolls locally in your chat frame without broadcasting to nearby players.
+- **Unlimited Flavor Phrases & Bulk Add**: Add, edit, and remove unlimited phrases per spell (without hitting WoW's 255-character macro limit), or paste many phrases at once with **Bulk Add**.
+- **Dynamic Placeholders**: Use `%t` (target name), `%f` (focus name), `%s` (spell name), and `%p` (player name) inside phrases with safe fallbacks.
+- **Configurable Trigger Chance (`0–100%`) & No-Repeat Shuffle Bag**: Set the exact chance any phrase is spoken, and cycle through every phrase before repeating.
+- **Chat Channels**: **Say (`/s`)**, **Yell (`/y`)**, **Emote (`/e`)**, **Party (`/p`)**, **Raid (`/ra`)**, and **Instance (`/i`)** with automatic group-channel routing and optional solo fallback to `/say`.
+- **Smart Anti-Spam & Readiness Check**:
+  - Per-spell anti-spam cooldown (seconds).
+  - Optional **Require Ready** check (verifies the spell is off cooldown, usable, in range, and you aren't already casting before speaking).
+  - **Global Mute** (`/sf mute`, header button, or right-click the minimap button).
+  - **Quiet Zones**: Automatically silence phrases in Raids, Dungeons, PvP (BGs & Arenas), Cities/Rested areas, or while Stealthed.
+- **One-Click Macro Authoring & Sync All**:
+  - Generates clean `#showtooltip` macros (`/sf <key>` + editable `/cast` line).
+  - Supports **Character-specific** (18 slots) and **Account-wide** (120 slots) macros with live slot counters.
+  - **Sync All Macros** updates every missing or out-of-sync macro in one click.
+  - **Draggable macro icon** drops macros directly onto your action bars.
+  - Guards safely against `InCombatLockdown()`.
+- **Minimap Button, Account-Wide Presets & Import/Export**:
+  - Draggable zero-dependency minimap button (left-click open, right-click mute).
+  - Save/load reusable phrase presets across all your characters.
+  - Share single spells or full profiles via compact `SF1:...` copy-paste strings.
 
 ## Installation
 
-Copy (or symlink) the `SpellFlavor/` folder into your World of Warcraft `AddOns` directory:
+Copy (or junction/symlink) the `SpellFlavor/` folder into your World of Warcraft `AddOns` directory:
 
 - **WoW Forever**: `_forever_\Interface\AddOns\SpellFlavor`
 - **Retail**: `_retail_\Interface\AddOns\SpellFlavor`
@@ -31,24 +40,25 @@ Make sure `SpellFlavor.toc` sits directly inside `...\Interface\AddOns\SpellFlav
 
 ## Usage
 
-1. In-game, open the editor with `/sf` or `/spellflavor` (or via the AddOn Compartment / Interface → AddOns → SpellFlavor).
+1. In-game, open the editor with `/sf`, `/spellflavor`, or by clicking the **Minimap button**.
 2. Click **`+ Add Spell`** to pick a spell from your spellbook.
-3. Add one or more flavor phrases, adjust **Trigger Chance (%)**, **Channel**, and **Cooldown (sec)**.
-4. Click **`Create Macro`** (or **`Update Macro`** after editing the cast line or macro name).
-5. Drag the macro icon from the SpellFlavor window directly onto your action bar.
+3. Add flavor phrases (individually or via **`Bulk Add`**), set **Chance (%)**, **Cooldown**, **Channel**, and behavior toggles.
+4. Click **`Create Macro`** (or **`Sync All Macros`**) and drag the macro icon directly onto your action bar.
 
 ### Slash Commands
 
 | Command | Description |
 | --- | --- |
 | `/sf` or `/spellflavor` | Open or close the SpellFlavor window |
-| `/sf <key>` | Trigger a configured spell's flavor phrase (invoked by generated macros) |
+| `/sf mute` / `/sf unmute` | Toggle or set global mute |
+| `/sf sync` | Sync all configured spell macros |
+| `/sf minimap` | Show or hide the minimap button |
 | `/sf test <key>` | Simulate a probability roll locally in chat |
-| `/sf help` | Print command help |
+| `/sf <key>` | Trigger a configured spell's flavor phrase (invoked by generated macros) |
 
 ## Development & Tests
 
-Core runtime and macro-authoring logic (`Engine.lua`, `MacroManager.lua`) is isolated from WoW UI code so it can be unit-tested outside the game client with any Lua 5.1 / LuaJIT / Lua 5.4 interpreter:
+Core runtime, macro management, and serialization logic (`Engine.lua`, `MacroManager.lua`, `Serializer.lua`) is isolated from WoW UI code so it can be unit-tested outside the game client:
 
 ```bash
 lua tests/run_tests.lua

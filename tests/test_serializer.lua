@@ -1,0 +1,149 @@
+local T = ...
+local ns = T.load_addon()
+local Serializer = ns.Serializer
+
+T.test("Base64Encode and Base64Decode roundtrip across padding lengths", function()
+    local samples = {
+        "a",
+        "ab",
+        "abc",
+        "Hello, World! 100% | pipe & %t",
+        "Line 1\nLine 2\nLine 3",
+    }
+    for i = 1, #samples do
+        local enc = Serializer.Base64Encode(samples[i])
+        local dec, err = Serializer.Base64Decode(enc)
+        T.assert_eq(err, nil)
+        T.assert_eq(dec, samples[i])
+    end
+end)
+
+T.test("ExportSpell and ImportString roundtrip all spell settings and special characters", function()
+    local entry = {
+        key = "fireball",
+        spellName = "Fireball",
+        chance = 40,
+        channel = "PARTY",
+        cooldown = 15,
+        requireReady = false,
+        noRepeat = true,
+        fallbackToSay = true,
+        phrases = {
+            "Catch this, %t!",
+            "100% fire | 0% chill!",
+        },
+        macro = {
+            name = "SF: Fireball",
+            perCharacter = true,
+            castLine = "/cast [@mouseover,harm,nodead][] Fireball",
+        },
+    }
+
+    local exported, expErr = Serializer.ExportSpell(entry)
+    T.assert_eq(expErr, nil)
+    T.assert_eq(exported:sub(1, 4), "SF1:")
+
+    -- Simulate pasted whitespace/newlines around the string
+    local ok, imported = Serializer.ImportString("  \n" .. exported .. "\n  ")
+    T.assert_true(ok)
+    T.assert_eq(#imported, 1)
+
+    local s = imported[1]
+    T.assert_eq(s.spellName, "Fireball")
+    T.assert_eq(s.chance, 40)
+    T.assert_eq(s.channel, "PARTY")
+    T.assert_eq(s.cooldown, 15)
+    T.assert_false(s.requireReady)
+    T.assert_true(s.noRepeat)
+    T.assert_true(s.fallbackToSay)
+    T.assert_eq(s.castLine, "/cast [@mouseover,harm,nodead][] Fireball")
+    T.assert_eq(s.macroName, "SF: Fireball")
+    T.assert_eq(#s.phrases, 2)
+    T.assert_eq(s.phrases[1], "Catch this, %t!")
+    T.assert_eq(s.phrases[2], "100% fire | 0% chill!")
+end)
+
+T.test("ExportProfile roundtrips multiple spells and rejects corrupted strings", function()
+    local list = {
+        {
+            spellName = "Polymorph",
+            chance = 75,
+            channel = "EMOTE",
+            cooldown = 5,
+            requireReady = true,
+            noRepeat = true,
+            fallbackToSay = false,
+            phrases = { "turns %t into a fluffy sheep." },
+            macro = { name = "SF: Polymorph", castLine = "/cast Polymorph" },
+        },
+        {
+            spellName = "Blink",
+            chance = 10,
+            channel = "SAY",
+            cooldown = 20,
+            requireReady = true,
+            noRepeat = false,
+            fallbackToSay = false,
+            phrases = { "Now you see me...", "...now you don't!" },
+            macro = { name = "SF: Blink", castLine = "/cast Blink" },
+        },
+    }
+
+    local encoded = Serializer.ExportProfile(list)
+    local ok, parsed = Serializer.ImportString(encoded)
+    T.assert_true(ok)
+    T.assert_eq(#parsed, 2)
+    T.assert_eq(parsed[1].spellName, "Polymorph")
+    T.assert_eq(parsed[2].spellName, "Blink")
+    T.assert_eq(#parsed[2].phrases, 2)
+
+    local bad1 = Serializer.ImportString("NOT_SF1:abc")
+    T.assert_false(bad1)
+
+    local bad2 = Serializer.ImportString("SF1:!!!invalid!!!")
+    T.assert_false(bad2)
+end)
+
+T.test("Core presets, ImportSpells merge/add, and global mute work end-to-end", function()
+    SpellFlavorDB = nil
+    SpellFlavorCharDB = nil
+    ns:InitDB()
+
+    T.assert_false(ns:IsMuted())
+    ns:SetMuted(true, true)
+    T.assert_true(ns:IsMuted())
+    ns:ToggleMute(true)
+    T.assert_false(ns:IsMuted())
+
+    local fb = ns:AddSpell({ spellName = "Fireball" })
+    fb.chance = 60
+    fb.channel = "YELL"
+    fb.phrases = { "Hot stuff!", "Watch out, %t!" }
+
+    -- Save account-wide preset
+    local okSave = ns:SavePreset("Mage Fire", fb)
+    T.assert_true(okSave)
+    local presets = ns:GetSortedPresets()
+    T.assert_eq(#presets, 1)
+    T.assert_eq(presets[1].name, "Mage Fire")
+
+    -- Apply preset to another spell (replace and append)
+    local pyro = ns:AddSpell({ spellName = "Pyroblast" })
+    pyro.phrases = { "Big boom!" }
+    T.assert_true(ns:ApplyPresetToSpell("Mage Fire", pyro, true))
+    T.assert_eq(#pyro.phrases, 3)
+    T.assert_eq(pyro.chance, 60)
+    T.assert_eq(pyro.channel, "YELL")
+
+    -- ImportSpells updates matching spell when replaceMatching=true
+    local exported = Serializer.ExportSpell(fb)
+    local _, parsed = Serializer.ImportString(exported)
+    parsed[1].chance = 88
+    local added, updated = ns:ImportSpells(parsed, true)
+    T.assert_eq(added, 0)
+    T.assert_eq(updated, 1)
+    T.assert_eq(fb.chance, 88)
+
+    T.assert_true(ns:DeletePreset("Mage Fire"))
+    T.assert_eq(#ns:GetSortedPresets(), 0)
+end)

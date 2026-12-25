@@ -1,4 +1,4 @@
--- Standalone unit test runner for SpellFlavor (Lua 5.1 / LuaJIT / Lua 5.4 compatible)
+-- Standalone unit test runner for SpellFlavor (Lua 5.1 / LuaJIT / Lua 5.4 / Lua 5.5 compatible)
 -- Usage: lua tests/run_tests.lua
 
 local passed = 0
@@ -49,6 +49,7 @@ function T.load_addon()
         "SpellFlavor/Compat.lua",
         "SpellFlavor/Engine.lua",
         "SpellFlavor/MacroManager.lua",
+        "SpellFlavor/Serializer.lua",
         "SpellFlavor/SpellBook.lua",
         "SpellFlavor/Core.lua",
     }
@@ -63,6 +64,7 @@ end
 local suites = {
     "tests/test_engine.lua",
     "tests/test_macro_manager.lua",
+    "tests/test_serializer.lua",
 }
 
 for i = 1, #suites do

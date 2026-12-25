@@ -6,6 +6,7 @@
 
 ### Target Game Versions
 Multi-version support from a single codebase via a compatibility layer (`Compat.lua`):
+- **WoW Forever** (`_forever_`, Interface `16001`)
 - **Retail** (Mainline)
 - **Classic Era / Anniversary** (Vanilla / TBC Anniversary)
 - **Classic Progression** (Cataclysm / Mists of Pandaria Classic)
@@ -17,18 +18,18 @@ Multi-version support from a single codebase via a compatibility layer (`Compat.
 ### Why Addon-Powered Macros?
 World of Warcraft limits macro bodies to **255 characters** and restricts `/say` and `/yell` in the open world to **hardware events** (direct player input such as clicking a macro or pressing a keybind).
 
-To support unlimited phrases of arbitrary length while remaining 100% compliant with WoW's hardware-event rules, SpellFlavor generates compact macros that pair the spell cast with an addon slash command:
+To support unlimited phrases of arbitrary length while remaining 100% compliant with WoW's hardware-event rules — and allowing accurate spell-readiness checks *before* the cast starts a cooldown or GCD — SpellFlavor generates compact macros that pair the addon trigger with the spell cast:
 
 ```text
 #showtooltip
-/cast Fireball
 /sf fireball
+/cast Fireball
 ```
 
 When the player presses the macro:
-1. WoW casts the spell as normal.
-2. WoW invokes `/sf <key>` inside the same hardware-event context.
-3. SpellFlavor evaluates the spell's cooldown and probability roll, selects a random phrase, and outputs it to the configured chat channel (`SAY`, `YELL`, or `EMOTE`).
+1. WoW invokes `/sf <key>` inside the hardware-event context.
+2. SpellFlavor checks global mute, quiet-zone filters, spell readiness (optional), anti-spam cooldown, and probability roll; selects a non-repeating phrase; expands tokens (`%t`, `%f`, `%s`, `%p`); and outputs it to the configured chat channel (`SAY`, `YELL`, `EMOTE`, `PARTY`, `RAID`, or `INSTANCE_CHAT`).
+3. WoW casts the spell as normal (`#showtooltip` inspects `/cast` for the live icon and tooltip).
 
 ---
 
@@ -270,11 +271,21 @@ tests/
 
 ---
 
-## 11. Future Enhancements (Out of Scope for v1)
+## 11. v2 Features (Implemented)
 
-- Per-phrase channel overrides (mix Say/Yell/Emote within a single spell).
-- Group chat channels (Party, Raid, Instance).
-- Dynamic message tokens (e.g., `%t` for target name, `%s` for spell name).
-- No-repeat shuffle bag (avoid saying the same phrase twice in a row).
-- Weighted probabilities per phrase.
-- Import/export shareable phrase strings and reusable cross-character phrase presets.
+- **Spell readiness check** (`requireReady`): Checks spell cooldown, usability, range (when applicable), and active casting/channeling before rolling.
+- **No-repeat shuffle bag** (`noRepeat`): Exhausts all phrases before reshuffling and avoids back-to-back repeats across reshuffles.
+- **Global Mute (`/sf mute`)**: Account-wide quick mute toggle in the main UI header, slash command, and Minimap right-click.
+- **Quiet Zone / Context Filters**: Auto-suppress phrases in Raids, Dungeons, PvP (BGs/Arenas), Cities/Rested areas, or while Stealthed.
+- **Dynamic Placeholders**: `%t` (target name), `%f` (focus name), `%s` (spell name), `%p` (player name) with safe fallbacks.
+- **Group Chat Channels**: `PARTY`, `RAID`, and `INSTANCE_CHAT` with safe group-state resolution (prevents "You are not in a raid/party" errors when solo).
+- **Bulk Phrase Import**: Multi-line paste dialog to add many phrases at once.
+- **Sync All Macros**: One-click batch sync for all missing or out-of-sync macros.
+- **Draggable Minimap Button**: Zero-dependency minimap ring button with saved angle, toggleable visibility, left-click open, and right-click mute.
+- **Cross-Character Presets & Import/Export**: Account-wide preset library (`SpellFlavorDB.presets`) plus copy-paste `SF1:...` shareable strings for individual spells or full profiles.
+
+## 12. Future Enhancements (Out of Scope)
+
+- Global cross-spell anti-spam cooldown.
+- Per-phrase channel overrides and per-phrase weights.
+- In-place macro rename tracking, multi-line macro templates, and Classic spell rank picker.

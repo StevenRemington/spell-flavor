@@ -4,9 +4,9 @@ ns = ns or {}
 local UI = {}
 ns.UI = UI
 
-local FRAME_WIDTH = 700
-local FRAME_HEIGHT = 585
-local LEFT_WIDTH = 220
+local FRAME_WIDTH = 740
+local FRAME_HEIGHT = 635
+local LEFT_WIDTH = 224
 local SPELL_ROW_HEIGHT = 34
 local PHRASE_ROW_HEIGHT = 28
 
@@ -39,7 +39,7 @@ local function ApplyPanelBackdrop(frame)
     end
 end
 
-local function CreateStyledToggleButton(parent, width, height, label)
+local function CreateStyledToggleButton(parent, width, height, label, activeR, activeG, activeB)
     local btn = CreateFrame("Button", nil, parent, ns.Compat.GetBackdropTemplate())
     btn:SetSize(width, height)
     if btn.SetBackdrop then
@@ -55,13 +55,19 @@ local function CreateStyledToggleButton(parent, width, height, label)
     text:SetPoint("CENTER")
     text:SetText(label)
     btn.label = text
+    btn.activeColor = { activeR or 0.18, activeG or 0.45, activeB or 0.78 }
 
     function btn:SetSelected(selected)
         self.selected = selected and true or false
         if self.SetBackdropColor then
             if self.selected then
-                self:SetBackdropColor(0.18, 0.45, 0.78, 0.95)
-                self:SetBackdropBorderColor(0.45, 0.75, 1.0, 1.0)
+                self:SetBackdropColor(self.activeColor[1], self.activeColor[2], self.activeColor[3], 0.95)
+                self:SetBackdropBorderColor(
+                    math.min(1, self.activeColor[1] + 0.28),
+                    math.min(1, self.activeColor[2] + 0.28),
+                    math.min(1, self.activeColor[3] + 0.28),
+                    1.0
+                )
             else
                 self:SetBackdropColor(0.12, 0.12, 0.15, 0.9)
                 self:SetBackdropBorderColor(0.35, 0.35, 0.4, 0.8)
@@ -101,6 +107,63 @@ local function CreateCustomSlider(parent, width, minVal, maxVal, step)
 
     slider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
     return slider
+end
+
+local function AttachTooltip(widget, titleText, bodyText)
+    widget:SetScript("OnEnter", function(selfWidget)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(selfWidget, "ANCHOR_TOP")
+        GameTooltip:SetText(titleText, 1, 1, 1)
+        if bodyText then
+            GameTooltip:AddLine(bodyText, 0.85, 0.85, 0.85, true)
+        end
+        GameTooltip:Show()
+    end)
+    widget:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+end
+
+local function CreateCheckboxWithLabel(parent, labelText, tooltipTitle, tooltipBody)
+    local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    cb:SetSize(22, 22)
+    local lbl = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    lbl:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+    lbl:SetText(labelText)
+    cb.label = lbl
+    if tooltipTitle then
+        AttachTooltip(cb, tooltipTitle, tooltipBody)
+    end
+    return cb
+end
+
+local function CreateModalFrame(globalName, width, height, titleText)
+    local f = CreateFrame("Frame", globalName, UIParent, ns.Compat.GetBackdropTemplate())
+    f:SetSize(width, height)
+    f:SetPoint("CENTER")
+    f:SetFrameStrata("DIALOG")
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    ApplyDialogBackdrop(f)
+    f:Hide()
+
+    if UISpecialFrames then
+        table.insert(UISpecialFrames, globalName)
+    end
+
+    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -14)
+    title:SetText(titleText)
+    f.titleText = title
+
+    local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    closeBtn:SetPoint("TOPRIGHT", -4, -4)
+
+    return f
 end
 
 -- StaticPopup for deleting a spell entry
@@ -188,6 +251,521 @@ function UI:OnSpellDeleted(deletedKey)
     self:RefreshAll()
 end
 
+function UI:RefreshHeaderState()
+    if not self.muteBtn then
+        return
+    end
+    local muted = ns:IsMuted()
+    self.muteBtn:SetSelected(muted)
+    self.muteBtn.label:SetText(muted and "MUTED" or "Mute All")
+    self:RefreshHint()
+end
+
+-- ============================================================================
+-- Modal 1: Quiet Zones & Global Options
+-- ============================================================================
+function UI:OpenSettingsModal()
+    if not self.settingsModal then
+        local f = CreateModalFrame("SpellFlavorSettingsFrame", 340, 285, "Quiet Zones & Options")
+
+        local sub = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        sub:SetPoint("TOPLEFT", 16, -40)
+        sub:SetText("Automatically silence flavor phrases in these situations:")
+
+        local zones = {
+            { key = "raid", label = "Mute in Raids", tip = "Silence phrases inside raid instances." },
+            { key = "dungeon", label = "Mute in Dungeons", tip = "Silence phrases inside 5-player dungeons." },
+            { key = "pvp", label = "Mute in PvP (BGs & Arenas)", tip = "Silence phrases inside battlegrounds and arenas." },
+            { key = "city", label = "Mute in Cities / Rested Areas", tip = "Silence phrases while resting in inns or major cities." },
+            { key = "stealthed", label = "Mute while Stealthed", tip = "Silence phrases while in Stealth / Prowl." },
+        }
+
+        f.zoneChecks = {}
+        local y = -64
+        for i = 1, #zones do
+            local z = zones[i]
+            local cb = CreateCheckboxWithLabel(f, z.label, z.label, z.tip)
+            cb:SetPoint("TOPLEFT", 18, y)
+            cb:SetScript("OnClick", function(selfCb)
+                if ns.db and ns.db.quietZones then
+                    ns.db.quietZones[z.key] = selfCb:GetChecked() and true or false
+                end
+            end)
+            f.zoneChecks[z.key] = cb
+            y = y - 28
+        end
+
+        local divider = f:CreateTexture(nil, "ARTWORK")
+        divider:SetHeight(1)
+        divider:SetPoint("TOPLEFT", 16, y - 6)
+        divider:SetPoint("TOPRIGHT", -16, y - 6)
+        divider:SetColorTexture(0.35, 0.35, 0.4, 0.7)
+
+        local minimapCb = CreateCheckboxWithLabel(
+            f,
+            "Show Minimap Button",
+            "Minimap Button",
+            "Show a draggable SpellFlavor icon on your minimap (right-click to toggle mute)."
+        )
+        minimapCb:SetPoint("TOPLEFT", 18, y - 16)
+        minimapCb:SetScript("OnClick", function(selfCb)
+            if ns.db and ns.db.minimap then
+                ns.db.minimap.show = selfCb:GetChecked() and true or false
+                if ns.MinimapButton and ns.MinimapButton.Refresh then
+                    ns.MinimapButton:Refresh()
+                end
+            end
+        end)
+        f.minimapCb = minimapCb
+
+        self.settingsModal = f
+    end
+
+    local f = self.settingsModal
+    local qz = (ns.db and ns.db.quietZones) or {}
+    for k, cb in pairs(f.zoneChecks) do
+        cb:SetChecked(qz[k] and true or false)
+    end
+    local showMinimap = not (ns.db and ns.db.minimap and ns.db.minimap.show == false)
+    f.minimapCb:SetChecked(showMinimap)
+
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", self.frame, "CENTER", 0, 0)
+    f:Show()
+    f:Raise()
+end
+
+-- ============================================================================
+-- Modal 2: Bulk Phrase Import
+-- ============================================================================
+function UI:OpenBulkModal()
+    local entry = self:GetSelectedSpell()
+    if not entry then
+        return
+    end
+
+    if not self.bulkModal then
+        local f = CreateModalFrame("SpellFlavorBulkFrame", 460, 340, "Bulk Add Phrases")
+
+        local info = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        info:SetPoint("TOPLEFT", 16, -40)
+        info:SetPoint("TOPRIGHT", -16, -40)
+        info:SetJustifyH("LEFT")
+        info:SetText("Paste or type multiple phrases below — one phrase per line (max 255 bytes each). Tokens supported: %t, %f, %s, %p.")
+
+        local boxFrame = CreateFrame("Frame", nil, f, ns.Compat.GetBackdropTemplate())
+        boxFrame:SetPoint("TOPLEFT", 14, -74)
+        boxFrame:SetPoint("BOTTOMRIGHT", -14, 52)
+        ApplyPanelBackdrop(boxFrame)
+
+        local scroll = CreateFrame("ScrollFrame", "SpellFlavorBulkScroll", boxFrame, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", 8, -8)
+        scroll:SetPoint("BOTTOMRIGHT", -28, 8)
+
+        local editBox = CreateFrame("EditBox", nil, scroll)
+        editBox:SetMultiLine(true)
+        editBox:SetFontObject("ChatFontNormal")
+        editBox:SetWidth(392)
+        editBox:SetAutoFocus(false)
+        editBox:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
+        scroll:SetScrollChild(editBox)
+        f.editBox = editBox
+
+        boxFrame:EnableMouse(true)
+        boxFrame:SetScript("OnMouseDown", function() editBox:SetFocus() end)
+
+        local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        status:SetPoint("BOTTOMLEFT", 16, 18)
+        status:SetPoint("RIGHT", -190, 0)
+        status:SetJustifyH("LEFT")
+        f.status = status
+
+        local cancelBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        cancelBtn:SetSize(74, 24)
+        cancelBtn:SetPoint("BOTTOMRIGHT", -14, 14)
+        cancelBtn:SetText("Close")
+        cancelBtn:SetScript("OnClick", function() f:Hide() end)
+
+        local addBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        addBtn:SetSize(100, 24)
+        addBtn:SetPoint("RIGHT", cancelBtn, "LEFT", -8, 0)
+        addBtn:SetText("Add Phrases")
+        addBtn:SetScript("OnClick", function()
+            local current = self:GetSelectedSpell()
+            if not current then return end
+            local added, errs = ns.Engine.ParseBulkPhrases(editBox:GetText())
+            for i = 1, #added do
+                current.phrases[#current.phrases + 1] = added[i]
+            end
+            if #added > 0 then
+                ns.Engine.ResetShuffleBag(current.key)
+                self:RefreshPhrases()
+                self:RefreshSpellList()
+                self:RefreshHint()
+            end
+
+            if #errs > 0 then
+                status:SetText(string.format("Added %d, skipped %d (too long).", #added, #errs))
+                status:SetTextColor(1, 0.75, 0.25)
+            elseif #added > 0 then
+                self:SetStatusMessage(string.format("Added %d %s to %s.", #added, #added == 1 and "phrase" or "phrases", current.spellName), 0.35, 1, 0.45)
+                f:Hide()
+            else
+                status:SetText("No phrases to add.")
+                status:SetTextColor(1, 0.4, 0.4)
+            end
+        end)
+
+        self.bulkModal = f
+    end
+
+    local f = self.bulkModal
+    f.titleText:SetText("Bulk Add Phrases — " .. entry.spellName)
+    f.editBox:SetText("")
+    f.status:SetText("")
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", self.frame, "CENTER", 0, 0)
+    f:Show()
+    f:Raise()
+    f.editBox:SetFocus()
+end
+
+-- ============================================================================
+-- Modal 3: Cross-Character Presets Library
+-- ============================================================================
+function UI:RefreshPresetsModal()
+    local f = self.presetsModal
+    if not f then return end
+
+    local presets = ns:GetSortedPresets()
+    if #presets == 0 then
+        f.emptyText:Show()
+    else
+        f.emptyText:Hide()
+    end
+
+    for i = 1, #presets do
+        local item = presets[i]
+        local row = f.rows[i]
+        if not row then
+            row = CreateFrame("Frame", nil, f.content)
+            row:SetSize(400, 34)
+            row:SetPoint("TOPLEFT", 0, -((i - 1) * 34))
+
+            local bg = row:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints()
+            row.bg = bg
+
+            local nameLbl = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            nameLbl:SetPoint("TOPLEFT", 6, -3)
+            nameLbl:SetPoint("RIGHT", -168, 0)
+            nameLbl:SetJustifyH("LEFT")
+            nameLbl:SetWordWrap(false)
+            row.nameLbl = nameLbl
+
+            local metaLbl = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            metaLbl:SetPoint("BOTTOMLEFT", 6, 3)
+            row.metaLbl = metaLbl
+
+            local delBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+            delBtn:SetSize(22, 22)
+            delBtn:SetPoint("RIGHT", -2, 0)
+            delBtn:SetText("x")
+            row.delBtn = delBtn
+
+            local appendBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+            appendBtn:SetSize(64, 22)
+            appendBtn:SetPoint("RIGHT", delBtn, "LEFT", -4, 0)
+            appendBtn:SetText("+Append")
+            row.appendBtn = appendBtn
+
+            local applyBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+            applyBtn:SetSize(56, 22)
+            applyBtn:SetPoint("RIGHT", appendBtn, "LEFT", -4, 0)
+            applyBtn:SetText("Apply")
+            row.applyBtn = applyBtn
+
+            f.rows[i] = row
+        end
+
+        row.bg:SetColorTexture(1, 1, 1, (i % 2 == 0) and 0.05 or 0.015)
+        row.nameLbl:SetText(item.name)
+        local pCount = item.data.phrases and #item.data.phrases or 0
+        local chLabel = ns.Engine.CHANNEL_SHORT_LABELS[item.data.channel] or item.data.channel or "Say"
+        row.metaLbl:SetText(string.format("%d phrases | %g%% | %s", pCount, item.data.chance or 25, chLabel))
+
+        row.applyBtn:SetScript("OnClick", function()
+            local entry = self:GetSelectedSpell()
+            if not entry then return end
+            local ok, err = ns:ApplyPresetToSpell(item.name, entry, false)
+            if ok then
+                self:RefreshEditor()
+                self:RefreshSpellList()
+                self:SetStatusMessage("Applied preset '" .. item.name .. "'.", 0.35, 1, 0.45)
+                f:Hide()
+            else
+                f.status:SetText(err or "Failed.")
+            end
+        end)
+
+        row.appendBtn:SetScript("OnClick", function()
+            local entry = self:GetSelectedSpell()
+            if not entry then return end
+            local ok, err = ns:ApplyPresetToSpell(item.name, entry, true)
+            if ok then
+                self:RefreshEditor()
+                self:RefreshSpellList()
+                self:SetStatusMessage("Appended preset '" .. item.name .. "' phrases.", 0.35, 1, 0.45)
+                f:Hide()
+            else
+                f.status:SetText(err or "Failed.")
+            end
+        end)
+
+        row.delBtn:SetScript("OnClick", function()
+            ns:DeletePreset(item.name)
+            self:RefreshPresetsModal()
+        end)
+
+        row:Show()
+    end
+
+    for i = #presets + 1, #f.rows do
+        f.rows[i]:Hide()
+    end
+
+    f.content:SetHeight(math.max(1, #presets * 34))
+end
+
+function UI:OpenPresetsModal()
+    local entry = self:GetSelectedSpell()
+    if not entry then
+        return
+    end
+
+    if not self.presetsModal then
+        local f = CreateModalFrame("SpellFlavorPresetsFrame", 460, 380, "Account-Wide Presets")
+
+        local saveLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        saveLabel:SetPoint("TOPLEFT", 16, -42)
+        saveLabel:SetText("Save current spell's phrases & settings as a reusable preset:")
+
+        local nameBox = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+        nameBox:SetSize(316, 22)
+        nameBox:SetPoint("TOPLEFT", 20, -60)
+        nameBox:SetAutoFocus(false)
+        nameBox:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
+        f.nameBox = nameBox
+
+        local function SaveCurrentPreset()
+            local current = self:GetSelectedSpell()
+            if not current then return end
+            local ok, err = ns:SavePreset(nameBox:GetText(), current)
+            if ok then
+                f.status:SetText("Saved preset '" .. ns.Engine.Trim(nameBox:GetText()) .. "'.")
+                f.status:SetTextColor(0.35, 1, 0.45)
+                self:RefreshPresetsModal()
+            else
+                f.status:SetText(err or "Could not save preset.")
+                f.status:SetTextColor(1, 0.35, 0.35)
+            end
+        end
+        nameBox:SetScript("OnEnterPressed", function(eb) SaveCurrentPreset(); eb:ClearFocus() end)
+
+        local saveBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        saveBtn:SetSize(96, 22)
+        saveBtn:SetPoint("LEFT", nameBox, "RIGHT", 8, 0)
+        saveBtn:SetText("Save Preset")
+        saveBtn:SetScript("OnClick", SaveCurrentPreset)
+
+        local listLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        listLabel:SetPoint("TOPLEFT", 16, -92)
+        listLabel:SetText("Saved Presets (shared across all your characters):")
+
+        local listBox = CreateFrame("Frame", nil, f, ns.Compat.GetBackdropTemplate())
+        listBox:SetPoint("TOPLEFT", 14, -110)
+        listBox:SetPoint("BOTTOMRIGHT", -14, 42)
+        ApplyPanelBackdrop(listBox)
+
+        local scroll = CreateFrame("ScrollFrame", "SpellFlavorPresetsScroll", listBox, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", 6, -6)
+        scroll:SetPoint("BOTTOMRIGHT", -28, 6)
+
+        local content = CreateFrame("Frame", nil, scroll)
+        content:SetSize(400, 1)
+        scroll:SetScrollChild(content)
+        f.content = content
+        f.rows = {}
+
+        local emptyText = listBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        emptyText:SetPoint("CENTER")
+        emptyText:SetText("No saved presets yet. Save one above to reuse it on any character.")
+        f.emptyText = emptyText
+
+        local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        status:SetPoint("BOTTOMLEFT", 16, 16)
+        status:SetPoint("RIGHT", -90, 0)
+        status:SetJustifyH("LEFT")
+        f.status = status
+
+        local closeBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        closeBtn:SetSize(70, 22)
+        closeBtn:SetPoint("BOTTOMRIGHT", -14, 12)
+        closeBtn:SetText("Close")
+        closeBtn:SetScript("OnClick", function() f:Hide() end)
+
+        self.presetsModal = f
+    end
+
+    local f = self.presetsModal
+    f.nameBox:SetText(entry.spellName or "")
+    f.status:SetText("")
+    self:RefreshPresetsModal()
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", self.frame, "CENTER", 0, 0)
+    f:Show()
+    f:Raise()
+end
+
+-- ============================================================================
+-- Modal 4: Import / Export Shareable Strings
+-- ============================================================================
+function UI:OpenIOModal()
+    if not self.ioModal then
+        local f = CreateModalFrame("SpellFlavorIOFrame", 490, 360, "Import / Export SpellFlavor")
+
+        local expSelectedBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        expSelectedBtn:SetSize(130, 24)
+        expSelectedBtn:SetPoint("TOPLEFT", 16, -42)
+        expSelectedBtn:SetText("Export Selected")
+
+        local expAllBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        expAllBtn:SetSize(112, 24)
+        expAllBtn:SetPoint("LEFT", expSelectedBtn, "RIGHT", 8, 0)
+        expAllBtn:SetText("Export All")
+
+        local clearBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        clearBtn:SetSize(64, 24)
+        clearBtn:SetPoint("LEFT", expAllBtn, "RIGHT", 8, 0)
+        clearBtn:SetText("Clear")
+
+        local boxFrame = CreateFrame("Frame", nil, f, ns.Compat.GetBackdropTemplate())
+        boxFrame:SetPoint("TOPLEFT", 14, -74)
+        boxFrame:SetPoint("BOTTOMRIGHT", -14, 68)
+        ApplyPanelBackdrop(boxFrame)
+
+        local scroll = CreateFrame("ScrollFrame", "SpellFlavorIOScroll", boxFrame, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", 8, -8)
+        scroll:SetPoint("BOTTOMRIGHT", -28, 8)
+
+        local editBox = CreateFrame("EditBox", nil, scroll)
+        editBox:SetMultiLine(true)
+        editBox:SetFontObject("ChatFontNormal")
+        editBox:SetWidth(420)
+        editBox:SetAutoFocus(false)
+        editBox:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
+        scroll:SetScrollChild(editBox)
+        f.editBox = editBox
+
+        boxFrame:EnableMouse(true)
+        boxFrame:SetScript("OnMouseDown", function() editBox:SetFocus() end)
+
+        local replaceCb = CreateCheckboxWithLabel(
+            f,
+            "Update existing spells with matching names",
+            "Merge Behavior",
+            "Checked: updates existing spells with the same name. Unchecked: adds imported spells as new entries."
+        )
+        replaceCb:SetPoint("BOTTOMLEFT", 14, 38)
+        replaceCb:SetChecked(true)
+        f.replaceCb = replaceCb
+
+        local status = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        status:SetPoint("BOTTOMLEFT", 16, 14)
+        status:SetPoint("RIGHT", -190, 0)
+        status:SetJustifyH("LEFT")
+        f.status = status
+
+        local closeBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        closeBtn:SetSize(74, 24)
+        closeBtn:SetPoint("BOTTOMRIGHT", -14, 12)
+        closeBtn:SetText("Close")
+        closeBtn:SetScript("OnClick", function() f:Hide() end)
+
+        local importBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        importBtn:SetSize(96, 24)
+        importBtn:SetPoint("RIGHT", closeBtn, "LEFT", -8, 0)
+        importBtn:SetText("Import")
+
+        expSelectedBtn:SetScript("OnClick", function()
+            local entry = self:GetSelectedSpell()
+            local encoded, err = ns.Serializer.ExportSpell(entry)
+            if encoded then
+                editBox:SetText(encoded)
+                editBox:SetFocus()
+                editBox:HighlightText()
+                status:SetText("Exported '" .. entry.spellName .. "' — press Ctrl+C to copy.")
+                status:SetTextColor(0.35, 1, 0.45)
+            else
+                status:SetText(err or "Select a spell first.")
+                status:SetTextColor(1, 0.35, 0.35)
+            end
+        end)
+
+        expAllBtn:SetScript("OnClick", function()
+            local all = ns:GetSortedSpells()
+            local encoded, err = ns.Serializer.ExportProfile(all)
+            if encoded then
+                editBox:SetText(encoded)
+                editBox:SetFocus()
+                editBox:HighlightText()
+                status:SetText(string.format("Exported %d spells — press Ctrl+C to copy.", #all))
+                status:SetTextColor(0.35, 1, 0.45)
+            else
+                status:SetText(err or "No spells to export.")
+                status:SetTextColor(1, 0.35, 0.35)
+            end
+        end)
+
+        clearBtn:SetScript("OnClick", function()
+            editBox:SetText("")
+            status:SetText("")
+            editBox:SetFocus()
+        end)
+
+        importBtn:SetScript("OnClick", function()
+            local ok, parsedOrErr = ns.Serializer.ImportString(editBox:GetText())
+            if not ok then
+                status:SetText(parsedOrErr or "Invalid import string.")
+                status:SetTextColor(1, 0.35, 0.35)
+                return
+            end
+            local added, updated, firstKey = ns:ImportSpells(parsedOrErr, replaceCb:GetChecked() and true or false)
+            if firstKey then
+                self.selectedKey = firstKey
+            end
+            self:RefreshAll()
+            local msg = string.format("Imported %d new, updated %d.", added, updated)
+            status:SetText(msg .. " Click 'Sync All Macros' to create their macros.")
+            status:SetTextColor(0.35, 1, 0.45)
+            self:SetStatusMessage(msg, 0.35, 1, 0.45)
+        end)
+
+        self.ioModal = f
+    end
+
+    local f = self.ioModal
+    f.status:SetText("Export a string above, or paste an 'SF1:...' string and click Import.")
+    f.status:SetTextColor(0.75, 0.75, 0.8)
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", self.frame, "CENTER", 0, 0)
+    f:Show()
+    f:Raise()
+end
+
+-- ============================================================================
+-- Main Window
+-- ============================================================================
 function UI:CreateMainFrame()
     if self.frame then
         return self.frame
@@ -219,14 +797,35 @@ function UI:CreateMainFrame()
 
     local version = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     version:SetPoint("LEFT", title, "RIGHT", 8, -1)
-    version:SetText("v" .. (ns.version or "1.0.0"))
+    version:SetText("v" .. (ns.version or "2.0.0"))
 
     local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeBtn:SetPoint("TOPRIGHT", -4, -4)
 
+    -- Header toolbar buttons (right-aligned next to close button)
+    local ioBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    ioBtn:SetSize(98, 22)
+    ioBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
+    ioBtn:SetText("Import/Export")
+    ioBtn:SetScript("OnClick", function() self:OpenIOModal() end)
+
+    local filtersBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    filtersBtn:SetSize(84, 22)
+    filtersBtn:SetPoint("RIGHT", ioBtn, "LEFT", -6, 0)
+    filtersBtn:SetText("Quiet Zones")
+    filtersBtn:SetScript("OnClick", function() self:OpenSettingsModal() end)
+
+    local muteBtn = CreateStyledToggleButton(f, 76, 22, "Mute All", 0.72, 0.16, 0.16)
+    muteBtn:SetPoint("RIGHT", filtersBtn, "LEFT", -6, 0)
+    muteBtn:SetScript("OnClick", function()
+        ns:ToggleMute(true)
+    end)
+    AttachTooltip(muteBtn, "Global Mute (/sf mute)", "Temporarily silence all SpellFlavor phrases across every spell.")
+    self.muteBtn = muteBtn
+
     -- Left Pane: Configured Spells
     local leftPane = CreateFrame("Frame", nil, f, ns.Compat.GetBackdropTemplate())
-    leftPane:SetPoint("TOPLEFT", 14, -42)
+    leftPane:SetPoint("TOPLEFT", 14, -44)
     leftPane:SetPoint("BOTTOMLEFT", 14, 14)
     leftPane:SetWidth(LEFT_WIDTH)
     ApplyPanelBackdrop(leftPane)
@@ -250,9 +849,37 @@ function UI:CreateMainFrame()
         end, self.frame)
     end)
 
+    local syncAllBtn = CreateFrame("Button", nil, leftPane, "UIPanelButtonTemplate")
+    syncAllBtn:SetSize(LEFT_WIDTH - 16, 24)
+    syncAllBtn:SetPoint("BOTTOM", 0, 8)
+    syncAllBtn:SetText("Sync All Macros")
+    syncAllBtn:SetScript("OnClick", function()
+        local ok, summary = ns:SyncAllMacros()
+        if not ok then
+            self:SetStatusMessage(summary.error or "Cannot sync macros right now.", 1, 0.5, 0.25)
+            ns:Print(summary.error or "Cannot sync macros right now.")
+        else
+            local msg = string.format(
+                "Synced: %d created, %d updated, %d up to date%s.",
+                summary.created,
+                summary.updated,
+                summary.alreadySynced,
+                (#summary.failed > 0) and (", " .. #summary.failed .. " failed") or ""
+            )
+            if #summary.failed > 0 then
+                self:SetStatusMessage(msg, 1, 0.75, 0.25)
+                ns:Print(msg .. " (" .. summary.failed[1].spellName .. ": " .. summary.failed[1].reason .. ")")
+            else
+                self:SetStatusMessage(msg, 0.35, 1, 0.45)
+            end
+            self:RefreshMacroState()
+        end
+    end)
+    self.syncAllBtn = syncAllBtn
+
     local spellScroll = CreateFrame("ScrollFrame", "SpellFlavorSpellListScroll", leftPane, "UIPanelScrollFrameTemplate")
     spellScroll:SetPoint("TOPLEFT", 6, -40)
-    spellScroll:SetPoint("BOTTOMRIGHT", -26, 8)
+    spellScroll:SetPoint("BOTTOMRIGHT", -26, 38)
 
     local spellContent = CreateFrame("Frame", nil, spellScroll)
     spellContent:SetSize(LEFT_WIDTH - 38, 1)
@@ -261,7 +888,7 @@ function UI:CreateMainFrame()
     self.spellRows = {}
 
     local noSpellsHint = leftPane:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    noSpellsHint:SetPoint("CENTER", 0, -10)
+    noSpellsHint:SetPoint("CENTER", 0, 0)
     noSpellsHint:SetWidth(LEFT_WIDTH - 30)
     noSpellsHint:SetJustifyH("CENTER")
     noSpellsHint:SetText("No spells configured yet.\n\nClick '+ Add Spell' above to choose a spell from your spellbook.")
@@ -276,12 +903,11 @@ function UI:CreateMainFrame()
 
     local emptyEditor = rightPane:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     emptyEditor:SetPoint("CENTER")
-    emptyEditor:SetWidth(340)
+    emptyEditor:SetWidth(360)
     emptyEditor:SetJustifyH("CENTER")
-    emptyEditor:SetText("Select a spell on the left or click '+ Add Spell' to create your first randomized flavor macro.")
+    emptyEditor:SetText("Select a spell on the left, click '+ Add Spell', or use 'Import/Export' to load a shared profile.")
     self.emptyEditor = emptyEditor
 
-    -- Editor container (hidden when no spell is selected)
     local editor = CreateFrame("Frame", nil, rightPane)
     editor:SetAllPoints()
     editor:Hide()
@@ -304,7 +930,7 @@ function UI:BuildEditorWidgets(editor)
 
     local spellTitle = editor:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     spellTitle:SetPoint("TOPLEFT", icon, "TOPRIGHT", 10, -1)
-    spellTitle:SetPoint("RIGHT", -155, 0)
+    spellTitle:SetPoint("RIGHT", -222, 0)
     spellTitle:SetJustifyH("LEFT")
     spellTitle:SetWordWrap(false)
     self.edTitle = spellTitle
@@ -314,7 +940,7 @@ function UI:BuildEditorWidgets(editor)
     self.edKeySubtext = keySubtext
 
     local deleteBtn = CreateFrame("Button", nil, editor, "UIPanelButtonTemplate")
-    deleteBtn:SetSize(64, 22)
+    deleteBtn:SetSize(58, 22)
     deleteBtn:SetPoint("TOPRIGHT", -12, -14)
     deleteBtn:SetText("Delete")
     deleteBtn:SetScript("OnClick", function()
@@ -328,9 +954,16 @@ function UI:BuildEditorWidgets(editor)
         end
     end)
 
+    local presetsBtn = CreateFrame("Button", nil, editor, "UIPanelButtonTemplate")
+    presetsBtn:SetSize(64, 22)
+    presetsBtn:SetPoint("RIGHT", deleteBtn, "LEFT", -6, 0)
+    presetsBtn:SetText("Presets")
+    presetsBtn:SetScript("OnClick", function() self:OpenPresetsModal() end)
+    AttachTooltip(presetsBtn, "Account-Wide Presets", "Save or load reusable phrase packs across all your characters.")
+
     local enabledCheck = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
-    enabledCheck:SetSize(24, 24)
-    enabledCheck:SetPoint("RIGHT", deleteBtn, "LEFT", -48, 0)
+    enabledCheck:SetSize(22, 22)
+    enabledCheck:SetPoint("RIGHT", presetsBtn, "LEFT", -52, 0)
     enabledCheck:SetScript("OnClick", function(cb)
         local entry = self:GetSelectedSpell()
         if not entry then return end
@@ -344,32 +977,47 @@ function UI:BuildEditorWidgets(editor)
     enabledLabel:SetPoint("LEFT", enabledCheck, "RIGHT", 2, 0)
     enabledLabel:SetText("Enabled")
 
-    -- Settings Box (Chance, Channel, Cooldown)
+    -- Settings Box (Chance, Cooldown, Channel, Behavior Toggles)
     local settingsBox = CreateFrame("Frame", nil, editor, ns.Compat.GetBackdropTemplate())
     settingsBox:SetPoint("TOPLEFT", 12, -52)
     settingsBox:SetPoint("TOPRIGHT", -12, -52)
-    settingsBox:SetHeight(88)
+    settingsBox:SetHeight(116)
     ApplyPanelBackdrop(settingsBox)
 
-    -- Row 1: Chance slider + numeric input
+    -- Row 1: Chance slider + % + Cooldown
     local chanceLabel = settingsBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    chanceLabel:SetPoint("TOPLEFT", 10, -12)
-    chanceLabel:SetText("Trigger Chance:")
+    chanceLabel:SetPoint("TOPLEFT", 10, -14)
+    chanceLabel:SetText("Chance:")
 
-    local chanceSlider = CreateCustomSlider(settingsBox, 215, 0, 100, 1)
-    chanceSlider:SetPoint("LEFT", chanceLabel, "RIGHT", 10, 0)
+    local chanceSlider = CreateCustomSlider(settingsBox, 162, 0, 100, 1)
+    chanceSlider:SetPoint("LEFT", chanceLabel, "RIGHT", 8, 0)
     self.edChanceSlider = chanceSlider
 
     local chanceBox = CreateFrame("EditBox", nil, settingsBox, "InputBoxTemplate")
-    chanceBox:SetSize(44, 20)
-    chanceBox:SetPoint("LEFT", chanceSlider, "RIGHT", 12, 0)
+    chanceBox:SetSize(40, 20)
+    chanceBox:SetPoint("LEFT", chanceSlider, "RIGHT", 10, 0)
     chanceBox:SetAutoFocus(false)
     chanceBox:SetJustifyH("CENTER")
     self.edChanceBox = chanceBox
 
     local pctSign = settingsBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    pctSign:SetPoint("LEFT", chanceBox, "RIGHT", 4, 0)
+    pctSign:SetPoint("LEFT", chanceBox, "RIGHT", 3, 0)
     pctSign:SetText("%")
+
+    local cdLabel = settingsBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    cdLabel:SetPoint("LEFT", pctSign, "RIGHT", 14, 0)
+    cdLabel:SetText("Cooldown:")
+
+    local cdBox = CreateFrame("EditBox", nil, settingsBox, "InputBoxTemplate")
+    cdBox:SetSize(40, 20)
+    cdBox:SetPoint("LEFT", cdLabel, "RIGHT", 8, 0)
+    cdBox:SetAutoFocus(false)
+    cdBox:SetJustifyH("CENTER")
+    self.edCooldownBox = cdBox
+
+    local cdUnit = settingsBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    cdUnit:SetPoint("LEFT", cdBox, "RIGHT", 4, 0)
+    cdUnit:SetText("sec")
 
     chanceSlider:SetScript("OnValueChanged", function(_, value)
         if self.suppressSync then return end
@@ -397,14 +1045,25 @@ function UI:BuildEditorWidgets(editor)
         self:RefreshSpellList()
         self:RefreshHint()
     end
-    chanceBox:SetScript("OnEnterPressed", function(eb)
-        CommitChanceBox()
-        eb:ClearFocus()
-    end)
+    chanceBox:SetScript("OnEnterPressed", function(eb) CommitChanceBox(); eb:ClearFocus() end)
     chanceBox:SetScript("OnEditFocusLost", CommitChanceBox)
     chanceBox:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
 
-    -- Row 2: Channel toggles + Anti-spam cooldown
+    local function CommitCooldownBox()
+        if self.suppressSync then return end
+        local entry = self:GetSelectedSpell()
+        if not entry then return end
+        local val = ns.Engine.ClampCooldown(cdBox:GetText())
+        entry.cooldown = val
+        self.suppressSync = true
+        cdBox:SetText(tostring(val))
+        self.suppressSync = false
+    end
+    cdBox:SetScript("OnEnterPressed", function(eb) CommitCooldownBox(); eb:ClearFocus() end)
+    cdBox:SetScript("OnEditFocusLost", CommitCooldownBox)
+    cdBox:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
+
+    -- Row 2: Channel buttons (Say, Yell, Emote, Party, Raid, Instance)
     local channelLabel = settingsBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     channelLabel:SetPoint("TOPLEFT", 10, -48)
     channelLabel:SetText("Channel:")
@@ -413,8 +1072,9 @@ function UI:BuildEditorWidgets(editor)
     local prevBtn = nil
     for i = 1, #ns.Engine.CHANNEL_LIST do
         local ch = ns.Engine.CHANNEL_LIST[i]
-        local shortLabel = ch == "SAY" and "Say" or (ch == "YELL" and "Yell" or "Emote")
-        local btn = CreateStyledToggleButton(settingsBox, 56, 22, shortLabel)
+        local shortLabel = ns.Engine.CHANNEL_SHORT_LABELS[ch] or ch
+        local btnWidth = (ch == "INSTANCE_CHAT") and 64 or 54
+        local btn = CreateStyledToggleButton(settingsBox, btnWidth, 22, shortLabel)
         if prevBtn then
             btn:SetPoint("LEFT", prevBtn, "RIGHT", 4, 0)
         else
@@ -430,37 +1090,49 @@ function UI:BuildEditorWidgets(editor)
         prevBtn = btn
     end
 
-    local cdLabel = settingsBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    cdLabel:SetPoint("LEFT", prevBtn, "RIGHT", 16, 0)
-    cdLabel:SetText("Cooldown:")
-
-    local cdBox = CreateFrame("EditBox", nil, settingsBox, "InputBoxTemplate")
-    cdBox:SetSize(44, 20)
-    cdBox:SetPoint("LEFT", cdLabel, "RIGHT", 8, 0)
-    cdBox:SetAutoFocus(false)
-    cdBox:SetJustifyH("CENTER")
-    self.edCooldownBox = cdBox
-
-    local cdUnit = settingsBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    cdUnit:SetPoint("LEFT", cdBox, "RIGHT", 4, 0)
-    cdUnit:SetText("sec")
-
-    local function CommitCooldownBox()
-        if self.suppressSync then return end
+    -- Row 3: Behavior Toggles (Require Ready, No Repeat, Fallback to Say)
+    local readyCb = CreateCheckboxWithLabel(
+        settingsBox,
+        "Require Ready",
+        "Spell Readiness Check",
+        "Only roll when the spell is off cooldown, usable, in range, and you are not already casting."
+    )
+    readyCb:SetPoint("TOPLEFT", 8, -82)
+    readyCb:SetScript("OnClick", function(cb)
         local entry = self:GetSelectedSpell()
         if not entry then return end
-        local val = ns.Engine.ClampCooldown(cdBox:GetText())
-        entry.cooldown = val
-        self.suppressSync = true
-        cdBox:SetText(tostring(val))
-        self.suppressSync = false
-    end
-    cdBox:SetScript("OnEnterPressed", function(eb)
-        CommitCooldownBox()
-        eb:ClearFocus()
+        entry.requireReady = cb:GetChecked() and true or false
     end)
-    cdBox:SetScript("OnEditFocusLost", CommitCooldownBox)
-    cdBox:SetScript("OnEscapePressed", function(eb) eb:ClearFocus() end)
+    self.edRequireReady = readyCb
+
+    local noRepeatCb = CreateCheckboxWithLabel(
+        settingsBox,
+        "No Repeat",
+        "Shuffle Bag (No Repeat)",
+        "Cycles through all phrases before reshuffling so the same phrase won't fire twice in a row."
+    )
+    noRepeatCb:SetPoint("LEFT", readyCb.label, "RIGHT", 18, 0)
+    noRepeatCb:SetScript("OnClick", function(cb)
+        local entry = self:GetSelectedSpell()
+        if not entry then return end
+        entry.noRepeat = cb:GetChecked() and true or false
+        ns.Engine.ResetShuffleBag(entry.key)
+    end)
+    self.edNoRepeat = noRepeatCb
+
+    local fallbackCb = CreateCheckboxWithLabel(
+        settingsBox,
+        "Fallback to Say",
+        "Solo Group-Channel Fallback",
+        "When using Party, Raid, or Instance chat while solo, fall back to /say instead of staying quiet."
+    )
+    fallbackCb:SetPoint("LEFT", noRepeatCb.label, "RIGHT", 18, 0)
+    fallbackCb:SetScript("OnClick", function(cb)
+        local entry = self:GetSelectedSpell()
+        if not entry then return end
+        entry.fallbackToSay = cb:GetChecked() and true or false
+    end)
+    self.edFallbackToSay = fallbackCb
 
     -- Phrases Section
     local phrasesHeader = editor:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -469,7 +1141,7 @@ function UI:BuildEditorWidgets(editor)
     self.edPhrasesHeader = phrasesHeader
 
     local testBtn = CreateFrame("Button", nil, editor, "UIPanelButtonTemplate")
-    testBtn:SetSize(96, 20)
+    testBtn:SetSize(92, 20)
     testBtn:SetPoint("TOPRIGHT", settingsBox, "BOTTOMRIGHT", 0, -8)
     testBtn:SetText("Test Preview")
     testBtn:SetScript("OnClick", function()
@@ -477,23 +1149,23 @@ function UI:BuildEditorWidgets(editor)
         if not entry then return end
         ns:TestSpell(entry.key, not IsShiftKeyDown())
     end)
-    testBtn:SetScript("OnEnter", function(btn)
-        if GameTooltip then
-            GameTooltip:SetOwner(btn, "ANCHOR_TOP")
-            GameTooltip:SetText("Test Phrase Preview", 1, 1, 1)
-            GameTooltip:AddLine("Click: preview a random phrase locally in chat.", 0.85, 0.85, 0.85)
-            GameTooltip:AddLine("Shift-Click: simulate a full % chance roll.", 0.65, 0.85, 1.0)
-            GameTooltip:Show()
-        end
-    end)
-    testBtn:SetScript("OnLeave", function()
-        if GameTooltip then GameTooltip:Hide() end
-    end)
+    AttachTooltip(testBtn, "Test Phrase Preview", "Click: preview a random phrase locally.\nShift-Click: simulate a full % chance roll.")
+
+    local bulkBtn = CreateFrame("Button", nil, editor, "UIPanelButtonTemplate")
+    bulkBtn:SetSize(74, 20)
+    bulkBtn:SetPoint("RIGHT", testBtn, "LEFT", -6, 0)
+    bulkBtn:SetText("Bulk Add")
+    bulkBtn:SetScript("OnClick", function() self:OpenBulkModal() end)
+    AttachTooltip(bulkBtn, "Bulk Add Phrases", "Paste multiple phrases at once (one phrase per line).")
+
+    local tokenHint = editor:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    tokenHint:SetPoint("TOPLEFT", phrasesHeader, "BOTTOMLEFT", 0, -2)
+    tokenHint:SetText("Tokens: %t target   %f focus   %s spell   %p player")
 
     local phrasesBox = CreateFrame("Frame", nil, editor, ns.Compat.GetBackdropTemplate())
-    phrasesBox:SetPoint("TOPLEFT", settingsBox, "BOTTOMLEFT", 0, -30)
-    phrasesBox:SetPoint("TOPRIGHT", settingsBox, "BOTTOMRIGHT", 0, -30)
-    phrasesBox:SetHeight(130)
+    phrasesBox:SetPoint("TOPLEFT", settingsBox, "BOTTOMLEFT", 0, -42)
+    phrasesBox:SetPoint("TOPRIGHT", settingsBox, "BOTTOMRIGHT", 0, -42)
+    phrasesBox:SetHeight(134)
     ApplyPanelBackdrop(phrasesBox)
 
     local phraseScroll = CreateFrame("ScrollFrame", "SpellFlavorPhraseScroll", phrasesBox, "UIPanelScrollFrameTemplate")
@@ -501,20 +1173,20 @@ function UI:BuildEditorWidgets(editor)
     phraseScroll:SetPoint("BOTTOMRIGHT", -26, 6)
 
     local phraseContent = CreateFrame("Frame", nil, phraseScroll)
-    phraseContent:SetSize(385, 1)
+    phraseContent:SetSize(420, 1)
     phraseScroll:SetScrollChild(phraseContent)
     self.phraseContent = phraseContent
     self.phraseRows = {}
 
     local noPhrasesText = phrasesBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     noPhrasesText:SetPoint("CENTER")
-    noPhrasesText:SetText("No phrases yet. Type one below and press Enter or click Add.")
+    noPhrasesText:SetText("No phrases yet. Type one below or click 'Bulk Add'.")
     self.noPhrasesText = noPhrasesText
 
     -- Add Phrase Row
     local newPhraseBox = CreateFrame("EditBox", nil, editor, "InputBoxTemplate")
     newPhraseBox:SetPoint("TOPLEFT", phrasesBox, "BOTTOMLEFT", 6, -6)
-    newPhraseBox:SetSize(296, 22)
+    newPhraseBox:SetSize(328, 22)
     newPhraseBox:SetAutoFocus(false)
     newPhraseBox:SetMaxLetters(ns.Engine.MAX_PHRASE_BYTES)
     self.edNewPhrase = newPhraseBox
@@ -545,6 +1217,7 @@ function UI:BuildEditorWidgets(editor)
             return
         end
         entry.phrases[#entry.phrases + 1] = cleanedOrErr
+        ns.Engine.ResetShuffleBag(entry.key)
         newPhraseBox:SetText("")
         self:SetStatusMessage("")
         self:RefreshPhrases()
@@ -588,7 +1261,7 @@ function UI:BuildEditorWidgets(editor)
     mNameLabel:SetText("Name:")
 
     local mNameBox = CreateFrame("EditBox", nil, macroBox, "InputBoxTemplate")
-    mNameBox:SetSize(124, 20)
+    mNameBox:SetSize(134, 20)
     mNameBox:SetPoint("LEFT", mNameLabel, "RIGHT", 8, 0)
     mNameBox:SetAutoFocus(false)
     mNameBox:SetMaxLetters(ns.MacroManager.MAX_NAME_LENGTH)
@@ -629,7 +1302,7 @@ function UI:BuildEditorWidgets(editor)
     end)
 
     local slotUsageText = macroBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    slotUsageText:SetPoint("LEFT", acctScopeBtn, "RIGHT", 8, 0)
+    slotUsageText:SetPoint("LEFT", acctScopeBtn, "RIGHT", 10, 0)
     self.edSlotUsage = slotUsageText
 
     -- Cast Line Row
@@ -672,7 +1345,7 @@ function UI:BuildEditorWidgets(editor)
     -- Live Macro Body Preview + Action Row
     local previewBox = CreateFrame("Frame", nil, macroBox, ns.Compat.GetBackdropTemplate())
     previewBox:SetPoint("TOPLEFT", 10, -82)
-    previewBox:SetPoint("BOTTOMRIGHT", -168, 24)
+    previewBox:SetPoint("BOTTOMRIGHT", -168, 26)
     ApplyPanelBackdrop(previewBox)
 
     local previewText = previewBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -782,6 +1455,16 @@ function UI:RefreshChannelButtons(activeChannel)
     for ch, btn in pairs(self.channelButtons) do
         btn:SetSelected(ch == activeChannel)
     end
+    local isGroup = (activeChannel == "PARTY" or activeChannel == "RAID" or activeChannel == "INSTANCE_CHAT")
+    if self.edFallbackToSay then
+        if isGroup then
+            self.edFallbackToSay:Show()
+            self.edFallbackToSay.label:Show()
+        else
+            self.edFallbackToSay:Hide()
+            self.edFallbackToSay.label:Hide()
+        end
+    end
 end
 
 function UI:RefreshHint()
@@ -790,7 +1473,10 @@ function UI:RefreshHint()
         return
     end
     local valid = ns.Engine.GetValidPhrases(entry.phrases)
-    if not entry.enabled then
+    if ns:IsMuted() then
+        self.edHint:SetText("Global Mute is ON — click 'MUTED' in the header or type /sf mute to unmute.")
+        self.edHint:SetTextColor(1, 0.4, 0.4)
+    elseif not entry.enabled then
         self.edHint:SetText("Disabled — this spell will not say phrases when cast.")
         self.edHint:SetTextColor(0.75, 0.75, 0.75)
     elseif #valid == 0 then
@@ -839,7 +1525,7 @@ function UI:RefreshSpellList()
 
             local nameText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             nameText:SetPoint("TOPLEFT", icon, "TOPRIGHT", 6, -1)
-            nameText:SetPoint("RIGHT", -36, 0)
+            nameText:SetPoint("RIGHT", -24, 0)
             nameText:SetJustifyH("LEFT")
             nameText:SetWordWrap(false)
             row.nameText = nameText
@@ -893,6 +1579,14 @@ function UI:RefreshSpellList()
     end
 
     self.spellContent:SetHeight(math.max(1, #spells * SPELL_ROW_HEIGHT))
+
+    if self.syncAllBtn then
+        if #spells == 0 or ns.Compat.InCombatLockdown() then
+            self.syncAllBtn:Disable()
+        else
+            self.syncAllBtn:Enable()
+        end
+    end
 end
 
 function UI:RefreshPhrases()
@@ -914,7 +1608,7 @@ function UI:RefreshPhrases()
         local row = self.phraseRows[i]
         if not row then
             row = CreateFrame("Frame", nil, self.phraseContent)
-            row:SetSize(382, PHRASE_ROW_HEIGHT)
+            row:SetSize(418, PHRASE_ROW_HEIGHT)
             row:SetPoint("TOPLEFT", 0, -((i - 1) * PHRASE_ROW_HEIGHT))
 
             local num = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -952,6 +1646,7 @@ function UI:RefreshPhrases()
             if ok then
                 currentEntry.phrases[index] = cleanedOrErr
                 eb:SetText(cleanedOrErr)
+                ns.Engine.ResetShuffleBag(currentEntry.key)
                 self:RefreshSpellList()
                 self:RefreshHint()
             else
@@ -960,10 +1655,7 @@ function UI:RefreshPhrases()
             end
         end
 
-        row.editBox:SetScript("OnEnterPressed", function(eb)
-            CommitRowEdit(eb)
-            eb:ClearFocus()
-        end)
+        row.editBox:SetScript("OnEnterPressed", function(eb) CommitRowEdit(eb); eb:ClearFocus() end)
         row.editBox:SetScript("OnEditFocusLost", CommitRowEdit)
         row.editBox:SetScript("OnEscapePressed", function(eb)
             eb:SetText(phrases[index] or "")
@@ -974,6 +1666,7 @@ function UI:RefreshPhrases()
             local currentEntry = self:GetSelectedSpell()
             if not currentEntry then return end
             table.remove(currentEntry.phrases, index)
+            ns.Engine.ResetShuffleBag(currentEntry.key)
             self:RefreshPhrases()
             self:RefreshSpellList()
             self:RefreshHint()
@@ -1083,6 +1776,9 @@ function UI:RefreshEditor()
     self.edChanceSlider:SetValue(entry.chance)
     self.edChanceBox:SetText(tostring(entry.chance))
     self.edCooldownBox:SetText(tostring(entry.cooldown))
+    self.edRequireReady:SetChecked(entry.requireReady ~= false)
+    self.edNoRepeat:SetChecked(entry.noRepeat ~= false)
+    self.edFallbackToSay:SetChecked(entry.fallbackToSay and true or false)
     self.edMacroName:SetText(entry.macro.name or "")
     self.edCastLine:SetText(entry.macro.castLine or "")
     self.suppressSync = false
@@ -1103,6 +1799,7 @@ function UI:RefreshAll()
             self.selectedKey = spells[1].key
         end
     end
+    self:RefreshHeaderState()
     self:RefreshSpellList()
     self:RefreshEditor()
 end

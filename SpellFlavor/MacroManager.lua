@@ -61,10 +61,11 @@ function MacroManager.BuildMacroBody(entry)
         castLine = MacroManager.DefaultCastLine(entry.spellName or "")
     end
 
+    -- Place /sf before /cast so spell readiness checks evaluate prior to triggering GCD/cooldown
     local body = table.concat({
         "#showtooltip",
-        castLine,
         "/sf " .. key,
+        castLine,
     }, "\n")
 
     local byteLen = #body
@@ -186,6 +187,50 @@ function MacroManager.SaveMacro(entry, api)
     end
 
     return true, "created", createdIdx
+end
+
+function MacroManager.SyncAllMacros(entries, api)
+    api = GetAPI(api)
+    if api.InCombatLockdown() then
+        return false, {
+            error = "Cannot sync macros during combat.",
+            created = 0,
+            updated = 0,
+            alreadySynced = 0,
+            failed = {},
+        }
+    end
+
+    local summary = {
+        created = 0,
+        updated = 0,
+        alreadySynced = 0,
+        failed = {},
+    }
+
+    for i = 1, #(entries or {}) do
+        local entry = entries[i]
+        local status = MacroManager.GetSyncStatus(entry, api)
+        if status == "SYNCED" then
+            summary.alreadySynced = summary.alreadySynced + 1
+        else
+            local ok, actionOrErr = MacroManager.SaveMacro(entry, api)
+            if ok then
+                if actionOrErr == "created" then
+                    summary.created = summary.created + 1
+                else
+                    summary.updated = summary.updated + 1
+                end
+            else
+                summary.failed[#summary.failed + 1] = {
+                    spellName = entry.spellName or entry.key or "?",
+                    reason = actionOrErr or "Failed",
+                }
+            end
+        end
+    end
+
+    return true, summary
 end
 
 function MacroManager.DeleteLinkedMacro(entry, api)

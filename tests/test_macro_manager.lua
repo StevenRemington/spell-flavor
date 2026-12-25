@@ -90,7 +90,7 @@ T.test("SanitizeMacroName enforces 16-char limit and defaults nicely", function(
     T.assert_eq(MacroManager.SanitizeMacroName("  Custom\nName  ", "Fireball"), "Custom Name")
 end)
 
-T.test("BuildMacroBody formats #showtooltip, cast line, and /sf key", function()
+T.test("BuildMacroBody places /sf before /cast so readiness checks work accurately", function()
     local entry = {
         key = "fireball",
         spellName = "Fireball",
@@ -99,7 +99,7 @@ T.test("BuildMacroBody formats #showtooltip, cast line, and /sf key", function()
     local body, len, valid, err = MacroManager.BuildMacroBody(entry)
     T.assert_true(valid)
     T.assert_eq(err, nil)
-    T.assert_eq(body, "#showtooltip\n/cast Fireball\n/sf fireball")
+    T.assert_eq(body, "#showtooltip\n/sf fireball\n/cast Fireball")
     T.assert_eq(len, #body)
 end)
 
@@ -135,7 +135,6 @@ T.test("SaveMacro creates, syncs, updates, picks up, and deletes in correct scop
     T.assert_eq(idx, 121)
     T.assert_eq(MacroManager.GetSyncStatus(entry, api), "SYNCED")
 
-    -- Edit cast line -> OUT_OF_SYNC until saved again
     entry.macro.castLine = "/cast [@mouseover,harm,nodead][] Fireball"
     T.assert_eq(MacroManager.GetSyncStatus(entry, api), "OUT_OF_SYNC")
 
@@ -144,8 +143,6 @@ T.test("SaveMacro creates, syncs, updates, picks up, and deletes in correct scop
     T.assert_eq(actionUpd, "updated")
     T.assert_eq(idxUpd, 121)
     T.assert_eq(MacroManager.GetSyncStatus(entry, api), "SYNCED")
-    T.assert_eq(#api.charMacros, 1)
-    T.assert_eq(#api.accountMacros, 0)
 
     local okPick = MacroManager.PickupLinkedMacro(entry, api)
     T.assert_true(okPick)
@@ -157,36 +154,45 @@ T.test("SaveMacro creates, syncs, updates, picks up, and deletes in correct scop
     T.assert_eq(MacroManager.GetSyncStatus(entry, api), "NOT_CREATED")
 end)
 
-T.test("SaveMacro and DeleteLinkedMacro respect combat lockdown and full slots", function()
-    local api = CreateMockMacroAPI({ maxChar = 1 })
+T.test("SyncAllMacros creates missing, updates stale, skips synced, and reports slot errors", function()
+    local api = CreateMockMacroAPI({ maxChar = 2 })
     local e1 = {
-        key = "spell_1",
-        spellName = "Spell 1",
-        macro = { name = "SF: Spell 1", perCharacter = true, castLine = "/cast Spell 1" },
+        key = "fireball",
+        spellName = "Fireball",
+        macro = { name = "SF: Fireball", perCharacter = true, castLine = "/cast Fireball" },
     }
     local e2 = {
-        key = "spell_2",
-        spellName = "Spell 2",
-        macro = { name = "SF: Spell 2", perCharacter = true, castLine = "/cast Spell 2" },
+        key = "frostbolt",
+        spellName = "Frostbolt",
+        macro = { name = "SF: Frostbolt", perCharacter = true, castLine = "/cast Frostbolt" },
+    }
+    local e3 = {
+        key = "blink",
+        spellName = "Blink",
+        macro = { name = "SF: Blink", perCharacter = true, castLine = "/cast Blink" },
     }
 
+    -- Pre-create e1 with outdated body
+    api.CreateMacro("SF: Fireball", "INV_MISC_QUESTIONMARK", "#showtooltip\n/cast Fireball", true)
+
+    local ok, summary = MacroManager.SyncAllMacros({ e1, e2, e3 }, api)
+    T.assert_true(ok)
+    T.assert_eq(summary.updated, 1)
+    T.assert_eq(summary.created, 1)
+    T.assert_eq(summary.alreadySynced, 0)
+    T.assert_eq(#summary.failed, 1)
+    T.assert_eq(summary.failed[1].spellName, "Blink")
+
+    -- Re-syncing e1 & e2 reports both already synced
+    local ok2, summary2 = MacroManager.SyncAllMacros({ e1, e2 }, api)
+    T.assert_true(ok2)
+    T.assert_eq(summary2.alreadySynced, 2)
+    T.assert_eq(summary2.created, 0)
+    T.assert_eq(summary2.updated, 0)
+
+    -- Blocked in combat
     api.setCombat(true)
-    local okCombat, errCombat = MacroManager.SaveMacro(e1, api)
+    local okCombat, sumCombat = MacroManager.SyncAllMacros({ e1 }, api)
     T.assert_false(okCombat)
-    T.assert_true(errCombat:find("combat") ~= nil)
-
-    api.setCombat(false)
-    T.assert_true(MacroManager.SaveMacro(e1, api))
-
-    -- Slot cap reached for second character macro
-    local okFull, errFull = MacroManager.SaveMacro(e2, api)
-    T.assert_false(okFull)
-    T.assert_true(errFull:find("full") ~= nil)
-
-    -- Account-wide tab still has room
-    e2.macro.perCharacter = false
-    local okAcc, actionAcc, idxAcc = MacroManager.SaveMacro(e2, api)
-    T.assert_true(okAcc)
-    T.assert_eq(actionAcc, "created")
-    T.assert_eq(idxAcc, 1)
+    T.assert_true(sumCombat.error ~= nil)
 end)

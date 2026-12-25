@@ -13,14 +13,40 @@ Engine.VALID_CHANNELS = {
     SAY = true,
     YELL = true,
     EMOTE = true,
+    PARTY = true,
+    RAID = true,
+    INSTANCE_CHAT = true,
 }
 
-Engine.CHANNEL_LIST = { "SAY", "YELL", "EMOTE" }
+Engine.CHANNEL_LIST = { "SAY", "YELL", "EMOTE", "PARTY", "RAID", "INSTANCE_CHAT" }
 
 Engine.CHANNEL_LABELS = {
     SAY = "Say (/s)",
     YELL = "Yell (/y)",
     EMOTE = "Emote (/e)",
+    PARTY = "Party (/p)",
+    RAID = "Raid (/ra)",
+    INSTANCE_CHAT = "Instance (/i)",
+}
+
+Engine.CHANNEL_SHORT_LABELS = {
+    SAY = "Say",
+    YELL = "Yell",
+    EMOTE = "Emote",
+    PARTY = "Party",
+    RAID = "Raid",
+    INSTANCE_CHAT = "Instance",
+}
+
+Engine.RESERVED_KEYS = {
+    help = true,
+    test = true,
+    mute = true,
+    unmute = true,
+    minimap = true,
+    sync = true,
+    export = true,
+    import = true,
 }
 
 function Engine.Trim(str)
@@ -39,11 +65,6 @@ function Engine.NormalizeKey(spellName)
     end
     return cleaned
 end
-
-Engine.RESERVED_KEYS = {
-    help = true,
-    test = true,
-}
 
 function Engine.GenerateUniqueKey(spellName, existingSpells)
     local base = Engine.NormalizeKey(spellName)
@@ -73,7 +94,7 @@ end
 
 function Engine.ClampChance(chance)
     local n = tonumber(chance)
-    if not n or n ~= n then -- nil or NaN
+    if not n or n ~= n then
         return Engine.DEFAULT_CHANCE
     end
     if n < 0 then
@@ -99,7 +120,6 @@ function Engine.ValidatePhrase(text)
     if type(text) ~= "string" then
         return false, "Phrase must be text."
     end
-    -- Strip newlines so chat messages are single-line and safe
     local cleaned = Engine.Trim(text:gsub("[\r\n]+", " "))
     if cleaned == "" then
         return false, "Phrase cannot be empty."
@@ -122,6 +142,133 @@ function Engine.GetValidPhrases(phrases)
         end
     end
     return valid
+end
+
+function Engine.ParseBulkPhrases(multilineText)
+    local added = {}
+    local errors = {}
+    if type(multilineText) ~= "string" then
+        return added, errors
+    end
+
+    local normalized = multilineText:gsub("\r\n", "\n"):gsub("\r", "\n")
+    local lineNum = 0
+    for line in (normalized .. "\n"):gmatch("([^\n]*)\n") do
+        lineNum = lineNum + 1
+        local trimmed = Engine.Trim(line)
+        if trimmed ~= "" then
+            local ok, cleanedOrErr = Engine.ValidatePhrase(trimmed)
+            if ok then
+                added[#added + 1] = cleanedOrErr
+            else
+                errors[#errors + 1] = { line = lineNum, reason = cleanedOrErr }
+            end
+        end
+    end
+
+    return added, errors
+end
+
+function Engine.ResolveChannel(channel, context, fallbackToSay)
+    local ch = Engine.SanitizeChannel(channel)
+    if ch == "SAY" or ch == "YELL" or ch == "EMOTE" then
+        return ch
+    end
+
+    context = context or {}
+    if ch == "INSTANCE_CHAT" then
+        if context.inInstanceGroup then
+            return "INSTANCE_CHAT"
+        elseif context.inRaid then
+            return "RAID"
+        elseif context.inGroup then
+            return "PARTY"
+        end
+    elseif ch == "RAID" then
+        if context.inRaid then
+            return "RAID"
+        elseif context.inInstanceGroup then
+            return "INSTANCE_CHAT"
+        elseif context.inGroup then
+            return "PARTY"
+        end
+    elseif ch == "PARTY" then
+        if context.inInstanceGroup then
+            return "INSTANCE_CHAT"
+        elseif context.inGroup then
+            return "PARTY"
+        end
+    end
+
+    if fallbackToSay then
+        return "SAY"
+    end
+    return nil
+end
+
+function Engine.IsMutedByContext(quietZones, context)
+    if type(quietZones) ~= "table" or type(context) ~= "table" then
+        return false, nil
+    end
+
+    local iType = context.instanceType or "none"
+    if quietZones.raid and iType == "raid" then
+        return true, "quiet_raid"
+    end
+    if quietZones.dungeon and iType == "party" then
+        return true, "quiet_dungeon"
+    end
+    if quietZones.pvp and (iType == "pvp" or iType == "arena") then
+        return true, "quiet_pvp"
+    end
+    if quietZones.city and context.isResting then
+        return true, "quiet_city"
+    end
+    if quietZones.stealthed and context.isStealthed then
+        return true, "quiet_stealthed"
+    end
+
+    return false, nil
+end
+
+function Engine.ExpandTokens(phrase, entry, unitNameFn)
+    if type(phrase) ~= "string" then
+        return ""
+    end
+    if not phrase:find("%%") then
+        return phrase
+    end
+
+    local getUnit = unitNameFn or (ns.Compat and ns.Compat.GetUnitName) or function() return nil end
+    local spellName = (entry and entry.spellName) or "a spell"
+
+    local cache = {}
+    local function Lookup(token)
+        local lower = token:lower()
+        if cache[lower] ~= nil then
+            return cache[lower]
+        end
+        local value
+        if lower == "t" then
+            value = getUnit("target") or "someone"
+        elseif lower == "f" then
+            value = getUnit("focus") or "someone"
+        elseif lower == "p" then
+            value = getUnit("player") or "I"
+        elseif lower == "s" then
+            value = spellName
+        else
+            return "%" .. token
+        end
+        cache[lower] = value
+        return value
+    end
+
+    local expanded = phrase:gsub("%%([tTfFsSpP])", Lookup)
+    if #expanded > Engine.MAX_PHRASE_BYTES then
+        expanded = expanded:sub(1, Engine.MAX_PHRASE_BYTES)
+    end
+    return expanded
 end
 
 function Engine.CreateSpellEntry(params, existingSpells, defaults)
@@ -151,6 +298,32 @@ function Engine.CreateSpellEntry(params, existingSpells, defaults)
         castLine = "/cast " .. spellName
     end
 
+    local requireReady = params and params.requireReady
+    if requireReady == nil then
+        requireReady = defaults.requireReady
+    end
+    if requireReady == nil then
+        requireReady = true
+    end
+
+    local noRepeat = params and params.noRepeat
+    if noRepeat == nil then
+        noRepeat = defaults.noRepeat
+    end
+    if noRepeat == nil then
+        noRepeat = true
+    end
+
+    local fallbackToSay = params and params.fallbackToSay
+    if fallbackToSay == nil then
+        fallbackToSay = false
+    end
+
+    local phrases = {}
+    if params and type(params.phrases) == "table" then
+        phrases = Engine.GetValidPhrases(params.phrases)
+    end
+
     return {
         key = key,
         spellName = spellName,
@@ -160,19 +333,30 @@ function Engine.CreateSpellEntry(params, existingSpells, defaults)
         chance = Engine.ClampChance(params and params.chance or defaults.chance),
         channel = Engine.SanitizeChannel(params and params.channel or defaults.channel),
         cooldown = Engine.ClampCooldown(params and params.cooldown or defaults.cooldown),
-        phrases = {},
+        requireReady = requireReady and true or false,
+        noRepeat = noRepeat and true or false,
+        fallbackToSay = fallbackToSay and true or false,
+        phrases = phrases,
         macro = {
-            name = macroName,
+            name = (params and params.macroName and ns.MacroManager and ns.MacroManager.SanitizeMacroName(params.macroName, spellName)) or macroName,
             perCharacter = perChar and true or false,
-            castLine = castLine,
+            castLine = (params and params.castLine and Engine.Trim(params.castLine) ~= "" and Engine.Trim(params.castLine)) or castLine,
         },
     }
 end
 
 local defaultCooldownState = {}
+local defaultBagState = {}
 
 function Engine.ResetCooldown(key, cooldownState)
     local state = cooldownState or defaultCooldownState
+    if key then
+        state[key] = nil
+    end
+end
+
+function Engine.ResetShuffleBag(key, bagState)
+    local state = bagState or defaultBagState
     if key then
         state[key] = nil
     end
@@ -183,6 +367,71 @@ function Engine.ClearAllCooldowns(cooldownState)
     for k in pairs(state) do
         state[k] = nil
     end
+end
+
+local function RandomIndex(randomFn, count)
+    local idx = math.floor(randomFn() * count) + 1
+    if idx < 1 then
+        idx = 1
+    elseif idx > count then
+        idx = count
+    end
+    return idx
+end
+
+function Engine.PickPhrase(key, validPhrases, noRepeat, randomFn, bagState, dryRun)
+    if #validPhrases == 0 then
+        return nil
+    end
+    if #validPhrases == 1 or not noRepeat or dryRun then
+        return validPhrases[RandomIndex(randomFn, #validPhrases)]
+    end
+
+    local bags = bagState or defaultBagState
+    local bag = bags[key]
+    if not bag then
+        bag = { remaining = {}, lastPhrase = nil }
+        bags[key] = bag
+    end
+
+    -- Keep only entries still present in validPhrases
+    local validSet = {}
+    for i = 1, #validPhrases do
+        validSet[validPhrases[i]] = true
+    end
+    local filteredRemaining = {}
+    for i = 1, #bag.remaining do
+        if validSet[bag.remaining[i]] then
+            filteredRemaining[#filteredRemaining + 1] = bag.remaining[i]
+        end
+    end
+    bag.remaining = filteredRemaining
+
+    -- Refill shuffle bag when exhausted
+    if #bag.remaining == 0 then
+        for i = 1, #validPhrases do
+            bag.remaining[i] = validPhrases[i]
+        end
+    end
+
+    -- Avoid picking the immediately previous phrase across reshuffle boundaries
+    local candidateIndices = {}
+    for i = 1, #bag.remaining do
+        if bag.remaining[i] ~= bag.lastPhrase then
+            candidateIndices[#candidateIndices + 1] = i
+        end
+    end
+
+    local chosenBagPos
+    if #candidateIndices > 0 then
+        chosenBagPos = candidateIndices[RandomIndex(randomFn, #candidateIndices)]
+    else
+        chosenBagPos = RandomIndex(randomFn, #bag.remaining)
+    end
+
+    local phrase = table.remove(bag.remaining, chosenBagPos)
+    bag.lastPhrase = phrase
+    return phrase
 end
 
 function Engine.EvaluateTrigger(entry, opts)
@@ -196,16 +445,44 @@ function Engine.EvaluateTrigger(entry, opts)
         return { triggered = false, reason = "disabled" }
     end
 
+    local dryRun = opts.dryRun and true or false
+
+    if not dryRun and opts.muted then
+        return { triggered = false, reason = "muted" }
+    end
+
+    local contextFn = opts.contextFn or (ns.Compat and ns.Compat.GetPlayerContext)
+    local context = opts.context or (contextFn and contextFn()) or {}
+
+    if not dryRun and opts.quietZones then
+        local mutedByZone, zoneReason = Engine.IsMutedByContext(opts.quietZones, context)
+        if mutedByZone then
+            return { triggered = false, reason = zoneReason }
+        end
+    end
+
     local validPhrases = Engine.GetValidPhrases(entry.phrases)
     if #validPhrases == 0 then
         return { triggered = false, reason = "no_phrases" }
     end
 
+    local resolvedChannel
+    if dryRun then
+        resolvedChannel = Engine.SanitizeChannel(entry.channel)
+    else
+        resolvedChannel = Engine.ResolveChannel(entry.channel, context, entry.fallbackToSay)
+        if not resolvedChannel then
+            return { triggered = false, reason = "not_in_group" }
+        end
+    end
+
     local nowFn = opts.nowFn or (ns.Compat and ns.Compat.GetTime) or os.clock
     local randomFn = opts.randomFn or math.random
     local sendFn = opts.sendFn or (ns.Compat and ns.Compat.SendChatMessage)
+    local readyFn = opts.readyFn or (ns.Compat and ns.Compat.IsSpellReady)
+    local unitNameFn = opts.unitNameFn or (ns.Compat and ns.Compat.GetUnitName)
     local cooldownState = opts.cooldownState or defaultCooldownState
-    local dryRun = opts.dryRun and true or false
+    local bagState = opts.bagState or defaultBagState
 
     local now = nowFn()
     local cooldown = Engine.ClampCooldown(entry.cooldown)
@@ -222,12 +499,22 @@ function Engine.EvaluateTrigger(entry, opts)
         end
     end
 
+    if not dryRun and entry.requireReady ~= false and readyFn then
+        local ready, readyReason = readyFn(entry.spellID or entry.spellName)
+        if not ready then
+            return {
+                triggered = false,
+                reason = readyReason or "not_ready",
+            }
+        end
+    end
+
     local chance = Engine.ClampChance(entry.chance)
     if chance <= 0 then
         return { triggered = false, reason = "chance_zero", chance = 0 }
     end
 
-    local roll = nil
+    local roll = 0
     if chance < 100 then
         roll = randomFn() * 100
         if roll >= chance then
@@ -238,31 +525,22 @@ function Engine.EvaluateTrigger(entry, opts)
                 chance = chance,
             }
         end
-    else
-        roll = 0
     end
 
-    local idx = math.floor(randomFn() * #validPhrases) + 1
-    if idx < 1 then
-        idx = 1
-    elseif idx > #validPhrases then
-        idx = #validPhrases
-    end
-
-    local phrase = validPhrases[idx]
-    local channel = Engine.SanitizeChannel(entry.channel)
+    local rawPhrase = Engine.PickPhrase(key, validPhrases, entry.noRepeat ~= false, randomFn, bagState, dryRun)
+    local phrase = Engine.ExpandTokens(rawPhrase, entry, unitNameFn)
 
     if not dryRun then
         cooldownState[key] = now
         if sendFn then
-            sendFn(phrase, channel)
+            sendFn(phrase, resolvedChannel)
         end
     end
 
     return {
         triggered = true,
         phrase = phrase,
-        channel = channel,
+        channel = resolvedChannel,
         roll = roll,
         chance = chance,
     }
