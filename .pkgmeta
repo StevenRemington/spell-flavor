@@ -13,6 +13,7 @@ ignore:
   - .github
   - .gitignore
   - assets
+  - docs
   - scripts
   - tests
   - SPEC.md
