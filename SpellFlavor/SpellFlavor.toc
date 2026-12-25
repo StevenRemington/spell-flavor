@@ -5,8 +5,7 @@
 ## Version: 2.0.0
 ## X-License: MIT
 ## X-Category: Chat & Communication
-# Uncomment and set your numeric CurseForge Project ID once created:
-# ## X-Curse-Project-ID: 000000
+## X-Curse-Project-ID: 1902233
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
 ## SavedVariables: SpellFlavorDB
 ## SavedVariablesPerCharacter: SpellFlavorCharDB
