@@ -231,6 +231,18 @@ T.test("SaveMacro, DeleteLinkedMacro, and SyncAllMacros protect unrelated macros
     T.assert_true(errDel:find("Refusing to delete") ~= nil)
     T.assert_eq(#api.charMacros, 1)
 
+    local okPick, errPick = MacroManager.PickupLinkedMacro(entry, api)
+    T.assert_false(okPick)
+    T.assert_true(errPick:find("not managed by SpellFlavor") ~= nil)
+    T.assert_eq(api.getPickedUp(), nil)
+
+    -- Imported empty or colliding preferred macroName still deduplicates cleanly
+    local existingSpells = { fireball = { macro = { name = "SF: Fireball" } } }
+    local dup1 = ns.Engine.CreateSpellEntry({ spellName = "Fireball", macroName = "" }, existingSpells)
+    T.assert_true(dup1.macro.name ~= "SF: Fireball", "Empty macroName must not bypass uniqueness")
+    local dup2 = ns.Engine.CreateSpellEntry({ spellName = "Fireball", macroName = "SF: Fireball" }, existingSpells)
+    T.assert_true(dup2.macro.name ~= "SF: Fireball", "Colliding imported macroName must deduplicate")
+
     -- Duplicate macro names across two SpellFlavor entries fail cleanly in SyncAllMacros
     local d1 = { key = "a", spellName = "Spell A", macro = { name = "SF: Shared", perCharacter = true, castLine = "/cast Spell A" } }
     local d2 = { key = "b", spellName = "Spell B", macro = { name = "SF: Shared", perCharacter = true, castLine = "/cast Spell B" } }

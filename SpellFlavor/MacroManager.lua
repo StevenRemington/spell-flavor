@@ -48,8 +48,13 @@ function MacroManager.DefaultMacroName(spellName)
     return MacroManager.SanitizeMacroName("", spellName)
 end
 
-function MacroManager.GenerateUniqueMacroName(spellName, existingSpells)
-    local base = MacroManager.DefaultMacroName(spellName)
+function MacroManager.GenerateUniqueMacroName(spellName, existingSpells, preferredName)
+    local base
+    if type(preferredName) == "string" and Trim(preferredName) ~= "" then
+        base = MacroManager.SanitizeMacroName(preferredName, spellName)
+    else
+        base = MacroManager.DefaultMacroName(spellName)
+    end
     if type(existingSpells) ~= "table" then
         return base
     end
@@ -332,9 +337,12 @@ function MacroManager.PickupLinkedMacro(entry, api)
 
     local macroName = MacroManager.SanitizeMacroName(entry.macro.name, entry.spellName)
     local perChar = entry.macro.perCharacter and true or false
-    local idx = MacroManager.FindMacroInScope(macroName, perChar, api)
+    local idx, _, _, existingBody = MacroManager.FindMacroInScope(macroName, perChar, api)
     if not idx then
         return false, "Create the macro first before dragging it to your action bar."
+    end
+    if not MacroManager.IsSpellFlavorMacro(existingBody) then
+        return false, string.format("Macro '%s' is not managed by SpellFlavor. Rename this macro first.", macroName)
     end
 
     api.PickupMacro(idx)

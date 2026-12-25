@@ -96,16 +96,13 @@ local function CastLineHasNonTargetUnit(castLine)
         return false
     end
     local lower = castLine:lower()
-    if lower:find("@mouseover", 1, true)
-        or lower:find("@focus", 1, true)
-        or lower:find("@player", 1, true)
-        or lower:find("@cursor", 1, true)
-        or lower:find("@pet", 1, true)
-        or lower:find("@party", 1, true)
-        or lower:find("@raid", 1, true)
-        or lower:find("target=", 1, true)
-    then
+    if lower:find("target=", 1, true) then
         return true
+    end
+    for unit in lower:gmatch("@([a-z0-9_]+)") do
+        if unit ~= "target" then
+            return true
+        end
     end
     return false
 end

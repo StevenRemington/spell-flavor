@@ -161,13 +161,20 @@ function Engine.SanitizeChatText(text)
     local s = text:gsub("[\r\n]+", " ")
     -- Strip ASCII control characters (NUL..US, DEL)
     s = s:gsub("[%z\1-\31\127]", "")
-    -- Unwrap hyperlink text, then strip WoW UI escape codes that can disconnect chat
-    s = s:gsub("|H[^|]*|h([^|]*)|h", "%1")
-    s = s:gsub("|c%x%x%x%x%x%x%x%x", "")
-    s = s:gsub("|cn[^:]+:", "")
-    s = s:gsub("|[TtAaKk][^|]*|[TtAaKk]", "")
-    s = s:gsub("|[nN]", " ")
-    s = s:gsub("|[cCrRhHtTaAkK]", "")
+    -- Multi-pass strip of WoW UI escape codes (strip colors before unwrapping hyperlinks)
+    for _ = 1, 3 do
+        local prev = s
+        s = s:gsub("|[cC]%x%x%x%x%x%x%x%x", "")
+        s = s:gsub("|[cC][nN][^:]+:", "")
+        s = s:gsub("|[rR]", "")
+        s = s:gsub("|[Hh][^|]*|[Hh]([^|]*)|[Hh]", "%1")
+        s = s:gsub("|[TtAaKk][^|]*|[TtAaKk]", "")
+        s = s:gsub("|[nN]", " ")
+        s = s:gsub("|[cCrRhHtTaAkK]", "")
+        if s == prev then
+            break
+        end
+    end
     return Engine.Trim(s)
 end
 
@@ -339,13 +346,20 @@ function Engine.CreateSpellEntry(params, existingSpells, defaults)
         perChar = true
     end
 
+    local preferredMacroName = params and type(params.macroName) == "string" and Engine.Trim(params.macroName) or ""
     local macroName
     if ns.MacroManager and ns.MacroManager.GenerateUniqueMacroName then
-        macroName = ns.MacroManager.GenerateUniqueMacroName(spellName, existingSpells)
+        macroName = ns.MacroManager.GenerateUniqueMacroName(
+            spellName,
+            existingSpells,
+            preferredMacroName ~= "" and preferredMacroName or nil
+        )
     elseif ns.MacroManager and ns.MacroManager.DefaultMacroName then
-        macroName = ns.MacroManager.DefaultMacroName(spellName)
+        macroName = preferredMacroName ~= ""
+            and ns.MacroManager.SanitizeMacroName(preferredMacroName, spellName)
+            or ns.MacroManager.DefaultMacroName(spellName)
     else
-        macroName = Engine.TruncateUTF8("SF: " .. spellName, 16)
+        macroName = Engine.TruncateUTF8(preferredMacroName ~= "" and preferredMacroName or ("SF: " .. spellName), 16)
     end
 
     local castLine
@@ -395,7 +409,7 @@ function Engine.CreateSpellEntry(params, existingSpells, defaults)
         fallbackToSay = fallbackToSay and true or false,
         phrases = phrases,
         macro = {
-            name = (params and params.macroName and ns.MacroManager and ns.MacroManager.SanitizeMacroName(params.macroName, spellName)) or macroName,
+            name = macroName,
             perCharacter = perChar and true or false,
             castLine = (params and params.castLine and Engine.Trim(params.castLine) ~= "" and Engine.Trim(params.castLine)) or castLine,
         },

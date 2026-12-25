@@ -192,10 +192,11 @@ function ns:RemoveSpell(key, deleteMacro)
     if not self.charDB or not key then
         return false
     end
-    local entry = self.charDB.spells[key]
+    local entry = self:GetSpell(key)
     if not entry then
         return false
     end
+    local canonicalKey = entry.key or key
 
     local macroErr = nil
     if deleteMacro then
@@ -205,9 +206,9 @@ function ns:RemoveSpell(key, deleteMacro)
         end
     end
 
-    self.charDB.spells[key] = nil
-    ns.Engine.ResetCooldown(key)
-    ns.Engine.ResetShuffleBag(key)
+    self.charDB.spells[canonicalKey] = nil
+    ns.Engine.ResetCooldown(canonicalKey)
+    ns.Engine.ResetShuffleBag(canonicalKey)
     return true, macroErr
 end
 
@@ -259,19 +260,18 @@ function ns:ApplyPresetToSpell(presetName, entry, appendPhrases)
         return false, "Preset not found."
     end
 
-    entry.chance = ns.Engine.ClampChance(preset.chance)
-    entry.channel = ns.Engine.SanitizeChannel(preset.channel)
-    entry.cooldown = ns.Engine.ClampCooldown(preset.cooldown)
-    entry.requireReady = preset.requireReady ~= false
-    entry.noRepeat = preset.noRepeat ~= false
-    entry.fallbackToSay = preset.fallbackToSay and true or false
-
     local copy = ns.Engine.GetValidPhrases(preset.phrases)
     if appendPhrases then
         for i = 1, #copy do
             entry.phrases[#entry.phrases + 1] = copy[i]
         end
     else
+        entry.chance = ns.Engine.ClampChance(preset.chance)
+        entry.channel = ns.Engine.SanitizeChannel(preset.channel)
+        entry.cooldown = ns.Engine.ClampCooldown(preset.cooldown)
+        entry.requireReady = preset.requireReady ~= false
+        entry.noRepeat = preset.noRepeat ~= false
+        entry.fallbackToSay = preset.fallbackToSay and true or false
         entry.phrases = copy
     end
     ns.Engine.ResetShuffleBag(entry.key)

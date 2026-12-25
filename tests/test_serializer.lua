@@ -156,11 +156,19 @@ T.test("Core presets, ImportSpells merge/add, and global mute work end-to-end", 
     T.assert_eq(#presets, 1)
     T.assert_eq(presets[1].name, "Mage Fire")
 
-    -- Apply preset to another spell (replace and append)
+    -- Append preset preserves target spell's own chance & channel
     local pyro = ns:AddSpell({ spellName = "Pyroblast" })
+    pyro.chance = 10
+    pyro.channel = "PARTY"
     pyro.phrases = { "Big boom!" }
     T.assert_true(ns:ApplyPresetToSpell("Mage Fire", pyro, true))
     T.assert_eq(#pyro.phrases, 3)
+    T.assert_eq(pyro.chance, 10)
+    T.assert_eq(pyro.channel, "PARTY")
+
+    -- Full Apply replaces both settings and phrases
+    T.assert_true(ns:ApplyPresetToSpell("Mage Fire", pyro, false))
+    T.assert_eq(#pyro.phrases, 2)
     T.assert_eq(pyro.chance, 60)
     T.assert_eq(pyro.channel, "YELL")
 

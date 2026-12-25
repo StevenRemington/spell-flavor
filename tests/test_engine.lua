@@ -74,6 +74,11 @@ T.test("SanitizeChatText strips control chars and WoW escape sequences while kee
 
     local ok3 = Engine.ValidatePhrase("|cffff0000|r")
     T.assert_false(ok3)
+
+    -- Nested colored hyperlink & uppercase |C / nested escapes
+    local ok4, p4 = Engine.ValidatePhrase("|Hspell:133|h|cff71d5ff[Fireball]|r|h |CFFFF0000|c|cffff0000hits!")
+    T.assert_true(ok4)
+    T.assert_eq(p4, "[Fireball] hits!")
 end)
 
 T.test("TruncateUTF8 never splits multi-byte UTF-8 codepoints", function()

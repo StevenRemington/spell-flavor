@@ -73,11 +73,24 @@ T.test("IsSpellReady skips target range check for @mouseover/@focus/@player macr
         T.assert_eq(reason, "out_of_range")
         T.assert_true(rangeChecked)
 
-        -- Mouseover cast -> does not check "target" range
+        -- Mouseover, @boss1, @targettarget, and @PlayerName casts skip "target" range check
+        for _, line in ipairs({
+            "/cast [@mouseover,harm,nodead][] Fireball",
+            "/cast [@boss1] Counterspell",
+            "/cast [@targettarget] Healing Wave",
+            "/cast [@Gandalf] Power Infusion",
+        }) do
+            rangeChecked = false
+            local rOther = Compat.IsSpellReady("Fireball", { castLine = line })
+            T.assert_true(rOther)
+            T.assert_false(rangeChecked)
+        end
+
+        -- Explicit @target still checks target range
         rangeChecked = false
-        local rMouseover = Compat.IsSpellReady("Fireball", { castLine = "/cast [@mouseover,harm,nodead][] Fireball" })
-        T.assert_true(rMouseover)
-        T.assert_false(rangeChecked)
+        local rExplicitTarget = Compat.IsSpellReady("Fireball", { castLine = "/cast [@target,harm] Fireball" })
+        T.assert_false(rExplicitTarget)
+        T.assert_true(rangeChecked)
     end)
 end)
 
