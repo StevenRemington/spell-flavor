@@ -2,7 +2,7 @@
 ## Title: SpellFlavor
 ## Notes: Author spell macros with randomized flavor phrases, custom trigger chance, quiet zone filters, presets, and anti-spam cooldowns.
 ## Author: StevenRemington
-## Version: 2.1.0
+## Version: 2.1.1
 ## X-License: MIT
 ## X-Category: Chat & Communication
 ## X-Curse-Project-ID: 1902233
