@@ -92,7 +92,17 @@ local function ApplyMouseoverToClause(clause, cond)
     local len = #trimmed
     local sawBracket = false
 
-    while pos <= len and trimmed:sub(pos, pos) == "[" do
+    while pos <= len do
+        local nextPos = pos
+        if sawBracket then
+            while nextPos <= len and trimmed:sub(nextPos, nextPos):match("%s") do
+                nextPos = nextPos + 1
+            end
+        end
+        if nextPos > len or trimmed:sub(nextPos, nextPos) ~= "[" then
+            break
+        end
+        pos = nextPos
         local closePos = trimmed:find("]", pos + 1, true)
         if not closePos then
             -- Malformed unclosed bracket; return clause unmodified
@@ -164,9 +174,9 @@ function MacroManager.GetEffectiveCastLine(entry)
 end
 
 function MacroManager.SanitizeMacroName(name, fallbackSpellName)
-    local cleaned = Trim((type(name) == "string" and name or ""):gsub("[\r\n]+", " "))
+    local cleaned = Trim(((type(name) == "string" and name or ""):gsub("[\r\n]+", " ")):gsub("[%z\1-\31\127]", ""))
     if cleaned == "" then
-        local fallback = Trim((type(fallbackSpellName) == "string" and fallbackSpellName or "Spell"):gsub("[\r\n]+", " "))
+        local fallback = Trim(((type(fallbackSpellName) == "string" and fallbackSpellName or "Spell"):gsub("[\r\n]+", " ")):gsub("[%z\1-\31\127]", ""))
         if fallback == "" then
             fallback = "Spell"
         end

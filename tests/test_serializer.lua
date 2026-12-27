@@ -212,20 +212,33 @@ T.test("Serializer roundtrips mouseover modes and Core SetAllSpellsMouseover tog
     T.assert_eq(imported[2].mouseover, "dead")
     T.assert_eq(imported[3].mouseover, false)
 
-    -- Legacy 10-field SF1 string (without mouseover field) imports cleanly with mouseover = false
-    local legacyRaw = "V1\nS|Smite|25|SAY|10|1|1|0|/cast Smite|SF: Smite\nP|Burn!"
+    -- Legacy 10-field SF1 string (without mouseover field) imports with mouseover = nil and preserves existing setting
+    local legacyRaw = "V1\nS|Flash Heal|25|SAY|10|1|1|0|/cast Flash Heal|SF: Flash Heal\nP|Updated phrase!"
     local okLegacy, legacy = Serializer.ImportString("SF1:" .. Serializer.Base64Encode(legacyRaw))
     T.assert_true(okLegacy)
-    T.assert_eq(legacy[1].mouseover, false)
+    T.assert_eq(legacy[1].mouseover, nil)
 
-    -- SetAllSpellsMouseover(true) enables mouseover on remaining spells while preserving existing 'dead'
-    local changedOn, totalOn = ns:SetAllSpellsMouseover(true)
-    T.assert_eq(totalOn, 3)
+    local addedLeg, updatedLeg = ns:ImportSpells(legacy, true)
+    T.assert_eq(addedLeg, 0)
+    T.assert_eq(updatedLeg, 1)
+    T.assert_eq(fh.macro.mouseover, "help", "Legacy 10-field import must not wipe existing mouseover setting")
+
+    -- SetAllSpellsMouseover(true) enables mouseover on ranged spells, preserves existing 'dead', and skips self/AoE spells
+    local sf = ns:AddSpell({ spellName = "Shadowform", mouseover = false, phrases = { "Darkness." } })
+    local savedSpellHasRange = _G.SpellHasRange
+    _G.SpellHasRange = function(spell) return spell ~= "Shadowform" end
+    local changedOn, totalOn, skippedOn = ns:SetAllSpellsMouseover(true)
+    _G.SpellHasRange = savedSpellHasRange
+
+    T.assert_eq(totalOn, 4)
     T.assert_eq(changedOn, 1)
+    T.assert_eq(skippedOn, 1)
     T.assert_eq(rez.macro.mouseover, "dead")
     T.assert_true(mb.macro.mouseover ~= false)
+    T.assert_eq(sf.macro.mouseover, false, "Self-only/AoE spells without range must be skipped by bulk mouseover")
+    T.assert_eq(ns:GetSpellCount(), 4)
 
-    -- SetAllSpellsMouseover(false) disables all
+    -- SetAllSpellsMouseover(false) disables all enabled spells
     local changedOff = ns:SetAllSpellsMouseover(false)
     T.assert_eq(changedOff, 3)
     T.assert_eq(fh.macro.mouseover, false)

@@ -314,4 +314,11 @@ T.test("ApplyMouseoverToCastLine and BuildMacroBody wrap simple, sequence, and c
     local body, _, valid = MacroManager.BuildMacroBody(entry)
     T.assert_true(valid)
     T.assert_eq(body, "#showtooltip\n/sf flash_heal\n/cast [@mouseover,help,nodead][] Flash Heal")
+
+    -- Spaced consecutive bracket groups and control chars in macro names
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/cast [mod:shift] [mod:ctrl] Flash Heal", "help"),
+        "/cast [@mouseover,help,nodead,mod:shift][mod:shift][@mouseover,help,nodead,mod:ctrl][mod:ctrl] Flash Heal"
+    )
+    T.assert_eq(MacroManager.SanitizeMacroName("SF:\0\7Test\127", "Spell"), "SF:Test")
 end)

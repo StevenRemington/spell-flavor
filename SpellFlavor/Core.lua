@@ -160,6 +160,17 @@ function ns:GetSpell(key)
     return self.charDB.spells[key] or self.charDB.spells[key:lower()]
 end
 
+function ns:GetSpellCount()
+    if not (self.charDB and self.charDB.spells) then
+        return 0
+    end
+    local count = 0
+    for _ in pairs(self.charDB.spells) do
+        count = count + 1
+    end
+    return count
+end
+
 function ns:GetSortedSpells()
     local list = {}
     if not self.charDB then
@@ -341,23 +352,40 @@ function ns:ImportSpells(payloads, replaceMatching)
 end
 
 function ns:SyncAllMacros()
-    local ok, summary = ns.MacroManager.SyncAllMacros(self:GetSortedSpells())
+    self.isSyncingMacros = true
+    local callOk, ok, summary = pcall(ns.MacroManager.SyncAllMacros, self:GetSortedSpells())
+    self.isSyncingMacros = false
+    if not callOk then
+        return false, {
+            error = tostring(ok),
+            created = 0,
+            updated = 0,
+            alreadySynced = 0,
+            failed = {},
+        }
+    end
     return ok, summary
 end
 
 function ns:SetAllSpellsMouseover(enable)
     if not self.charDB then
-        return 0, 0
+        return 0, 0, 0
     end
     local changed = 0
     local total = 0
+    local skipped = 0
     for _, entry in pairs(self.charDB.spells) do
         if type(entry) == "table" and type(entry.macro) == "table" then
             total = total + 1
             if enable then
                 if not entry.macro.mouseover then
-                    entry.macro.mouseover = ns.MacroManager.DetectDefaultMouseoverMode(entry.spellName)
-                    changed = changed + 1
+                    local hasRange = ns.Compat and ns.Compat.SpellHasRange and ns.Compat.SpellHasRange(entry.spellName)
+                    if hasRange == false then
+                        skipped = skipped + 1
+                    else
+                        entry.macro.mouseover = ns.MacroManager.DetectDefaultMouseoverMode(entry.spellName)
+                        changed = changed + 1
+                    end
                 end
             else
                 if entry.macro.mouseover then
@@ -367,7 +395,7 @@ function ns:SetAllSpellsMouseover(enable)
             end
         end
     end
-    return changed, total
+    return changed, total, skipped
 end
 
 function ns:TriggerSpell(key)
@@ -501,8 +529,9 @@ function ns:HandleSlashCommand(msg)
     elseif lowerCmd == "mouseover" then
         local arg = ns.Engine.Trim(rest or ""):lower()
         if arg == "on" or arg == "all" or arg == "enable" then
-            local changed, total = self:SetAllSpellsMouseover(true)
-            self:Print(string.format("Enabled Mouseover Cast on %d of %d spells. Run /sf sync or click 'Sync All Macros' to update WoW macros.", changed, total))
+            local changed, total, skipped = self:SetAllSpellsMouseover(true)
+            local skipNote = (skipped and skipped > 0) and string.format(" (skipped %d self/AoE)", skipped) or ""
+            self:Print(string.format("Enabled Mouseover Cast on %d of %d spells%s. Run /sf sync or click 'Sync All Macros' to update WoW macros.", changed, total, skipNote))
             if self.UI and self.UI.RefreshAll then
                 self.UI:RefreshAll()
             end
@@ -594,8 +623,9 @@ if _G and _G.CreateFrame then
     eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
     eventFrame:RegisterEvent("UPDATE_MACROS")
 
-    eventFrame:SetScript("OnEvent", function(_, event, arg1)
+    eventFrame:SetScript("OnEvent", function(selfFrame, event, arg1)
         if event == "ADDON_LOADED" and arg1 == ns.name then
+            selfFrame:UnregisterEvent("ADDON_LOADED")
             ns:InitDB()
             ns:RegisterSettingsLauncher()
             if ns.MinimapButton and ns.MinimapButton.Init then
@@ -608,6 +638,9 @@ if _G and _G.CreateFrame then
                 ns:HandleSlashCommand(msg)
             end
         elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" or event == "UPDATE_MACROS" then
+            if event == "UPDATE_MACROS" and ns.isSyncingMacros then
+                return
+            end
             if ns.UI and ns.UI.RefreshMacroState then
                 ns.UI:RefreshMacroState()
             end

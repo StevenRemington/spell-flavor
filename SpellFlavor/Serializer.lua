@@ -214,13 +214,16 @@ function Serializer.ImportString(str)
                 if tag == "S" then
                     local spellName = ns.Engine.Trim(UnescapeField(fields[2] or ""))
                     if spellName ~= "" then
-                        local moMode = false
-                        local rawMo = UnescapeField(fields[11] or "")
-                        if rawMo ~= "" then
-                            if ns.MacroManager and ns.MacroManager.NormalizeMouseoverMode then
-                                moMode = ns.MacroManager.NormalizeMouseoverMode(rawMo)
-                            elseif rawMo == "help" or rawMo == "harm" or rawMo == "any" or rawMo == "dead" then
-                                moMode = rawMo
+                        local moMode = nil
+                        if fields[11] ~= nil then
+                            moMode = false
+                            local rawMo = UnescapeField(fields[11])
+                            if rawMo ~= "" then
+                                if ns.MacroManager and ns.MacroManager.NormalizeMouseoverMode then
+                                    moMode = ns.MacroManager.NormalizeMouseoverMode(rawMo)
+                                elseif rawMo == "help" or rawMo == "harm" or rawMo == "any" or rawMo == "dead" then
+                                    moMode = rawMo
+                                end
                             end
                         end
                         current = {
