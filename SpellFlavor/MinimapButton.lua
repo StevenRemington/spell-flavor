@@ -169,11 +169,16 @@ function MinimapButton:Init()
         selfBtn:SetScript("OnUpdate", nil)
     end)
 
+    btn:SetScript("OnHide", function(selfBtn)
+        selfBtn.isDragging = false
+        selfBtn:SetScript("OnUpdate", nil)
+    end)
+
     btn:SetScript("OnEnter", function(selfBtn)
         if not _G.GameTooltip then return end
         _G.GameTooltip:SetOwner(selfBtn, "ANCHOR_LEFT")
         _G.GameTooltip:SetText("SpellFlavor", 1, 1, 1)
-        local count = #ns:GetSortedSpells()
+        local count = ns:GetSpellCount()
         _G.GameTooltip:AddLine(string.format("Configured spells: %d", count), 0.75, 0.85, 1.0)
         if ns:IsMuted() then
             _G.GameTooltip:AddLine("Status: MUTED", 1.0, 0.35, 0.35)

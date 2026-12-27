@@ -4,8 +4,8 @@ ns = ns or {}
 local SpellBook = {}
 ns.SpellBook = SpellBook
 
-function SpellBook.GetSpells(filterText)
-    local spells = ns.Compat.GetPlayerSpellbookSpells()
+function SpellBook.FilterSpells(spells, filterText)
+    spells = spells or {}
     local query = ns.Engine.Trim(filterText or ""):lower()
     if query == "" then
         return spells
@@ -19,6 +19,11 @@ function SpellBook.GetSpells(filterText)
         end
     end
     return filtered
+end
+
+function SpellBook.GetSpells(filterText)
+    local spells = ns.Compat.GetPlayerSpellbookSpells()
+    return SpellBook.FilterSpells(spells, filterText)
 end
 
 return SpellBook

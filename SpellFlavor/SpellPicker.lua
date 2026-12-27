@@ -37,17 +37,17 @@ local function ApplySubBackdrop(frame)
     end
 end
 
-local function FindExistingBySpellName(spellName)
-    if not ns.charDB or not ns.charDB.spells then
-        return nil
+local function BuildExistingSpellLookup()
+    local map = {}
+    if not (ns.charDB and ns.charDB.spells) then
+        return map
     end
-    local lower = (spellName or ""):lower()
     for _, entry in pairs(ns.charDB.spells) do
-        if (entry.spellName or ""):lower() == lower then
-            return entry
+        if type(entry) == "table" and type(entry.spellName) == "string" then
+            map[entry.spellName:lower()] = entry
         end
     end
-    return nil
+    return map
 end
 
 function SpellPicker:CreateFrame()
@@ -218,7 +218,9 @@ function SpellPicker:SelectSpell(spellPayload)
 end
 
 function SpellPicker:RefreshList(filterText)
-    local spells = ns.SpellBook.GetSpells(filterText or "")
+    local source = self.cachedSpells or ns.Compat.GetPlayerSpellbookSpells()
+    local spells = ns.SpellBook.FilterSpells(source, filterText or "")
+    local existingByLower = BuildExistingSpellLookup()
     for i = 1, #spells do
         local spell = spells[i]
         local row = self:GetOrCreateRow(i)
@@ -226,7 +228,7 @@ function SpellPicker:RefreshList(filterText)
         row.icon:SetTexture(spell.icon or 134400)
         row.nameText:SetText(spell.name)
 
-        local existing = FindExistingBySpellName(spell.name)
+        local existing = spell.name and existingByLower[spell.name:lower()] or nil
         if existing then
             row.badge:Show()
             row.nameText:SetTextColor(0.75, 0.85, 0.75)
@@ -264,6 +266,7 @@ end
 function SpellPicker:Open(onSelect, anchorFrame)
     local f = self:CreateFrame()
     self.onSelect = onSelect
+    self.cachedSpells = ns.Compat.GetPlayerSpellbookSpells()
     self.searchBox:SetText("")
     self.customBox:SetText("")
     self:RefreshList("")

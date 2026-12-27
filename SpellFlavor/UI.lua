@@ -386,10 +386,11 @@ function UI:OpenSettingsModal()
         enableAllMoBtn:SetText("Mouseover: All On")
         enableAllMoBtn:SetScript("OnClick", function()
             self:FlushFocusedEditBox()
-            local changed, total = ns:SetAllSpellsMouseover(true)
+            local changed, total, skipped = ns:SetAllSpellsMouseover(true)
             self:RefreshAll()
+            local skipNote = (skipped and skipped > 0) and string.format(" (%d self/AoE skipped)", skipped) or ""
             self:SetStatusMessage(
-                string.format("Enabled Mouseover Cast on %d of %d spells. Click 'Sync All Macros' to apply.", changed, total),
+                string.format("Enabled Mouseover Cast on %d of %d spells%s. Click 'Sync All Macros' to apply.", changed, total, skipNote),
                 0.35, 1.0, 0.45
             )
         end)
@@ -906,7 +907,7 @@ function UI:CreateMainFrame()
 
     local version = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     version:SetPoint("LEFT", title, "RIGHT", 8, -1)
-    version:SetText("v" .. (ns.version or "2.0.0"))
+    version:SetText("v" .. (ns.version or "2.1.0"))
 
     local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeBtn:SetPoint("TOPRIGHT", -4, -4)
@@ -1454,7 +1455,7 @@ function UI:BuildEditorWidgets(editor)
         else
             entry.macro.mouseover = false
         end
-        self:RefreshMouseoverControls(entry.macro.mouseover)
+        self:RefreshMouseoverControls(entry.macro.mouseover, entry.macro.castLine)
         self:RefreshMacroState()
     end)
     self.edMouseoverCb = mouseoverCb
@@ -1463,6 +1464,12 @@ function UI:BuildEditorWidgets(editor)
     moTargetLabel:SetPoint("LEFT", mouseoverCb.label, "RIGHT", 14, 0)
     moTargetLabel:SetText("Target:")
     self.edMouseoverModeLabel = moTargetLabel
+
+    local moManualNote = macroBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    moManualNote:SetPoint("LEFT", mouseoverCb.label, "RIGHT", 14, 0)
+    moManualNote:SetText("(Using manual @mouseover from Cast line)")
+    moManualNote:Hide()
+    self.edMouseoverManualNote = moManualNote
 
     self.edMouseoverModeBtns = {}
     local prevMoBtn = nil
@@ -1477,10 +1484,11 @@ function UI:BuildEditorWidgets(editor)
             btn:SetPoint("LEFT", moTargetLabel, "RIGHT", 6, 0)
         end
         btn:SetScript("OnClick", function()
+            self:FlushFocusedEditBox()
             local entry = self:GetSelectedSpell()
             if not entry then return end
             entry.macro.mouseover = mode
-            self:RefreshMouseoverControls(mode)
+            self:RefreshMouseoverControls(mode, entry.macro.castLine)
             self:RefreshMacroState()
         end)
         AttachTooltip(btn, "Mouseover Mode: " .. label, tip)
@@ -1523,6 +1531,7 @@ function UI:BuildEditorWidgets(editor)
         local entry = self:GetSelectedSpell()
         if not entry or (eb.boundKey and eb.boundKey ~= entry.key) then return end
         entry.macro.castLine = eb:GetText() or ""
+        self:RefreshMouseoverControls(entry.macro.mouseover, entry.macro.castLine)
         self:RefreshMacroPreviewOnly()
     end)
     castBox:SetScript("OnEnterPressed", function(eb) CommitCastLine(eb); eb:ClearFocus() end)
@@ -1536,6 +1545,9 @@ function UI:BuildEditorWidgets(editor)
         end
         eb:ClearFocus()
         self.suppressSync = false
+        if entry then
+            self:RefreshMouseoverControls(entry.macro.mouseover, entry.macro.castLine)
+        end
         self:RefreshMacroPreviewOnly()
     end)
 
@@ -1562,6 +1574,7 @@ function UI:BuildEditorWidgets(editor)
     saveMacroBtn:SetPoint("TOPRIGHT", -48, -112)
     saveMacroBtn:SetText("Create Macro")
     saveMacroBtn:SetScript("OnClick", function()
+        self:FlushFocusedEditBox()
         local entry = self:GetSelectedSpell()
         if not entry then return end
         CommitMacroName()
@@ -1574,7 +1587,6 @@ function UI:BuildEditorWidgets(editor)
             self:SetStatusMessage(actionOrErr or "Failed to save macro.", 1.0, 0.35, 0.35)
         end
         self:RefreshMacroState()
-        self:RefreshSpellList()
     end)
     self.edSaveMacroBtn = saveMacroBtn
 
@@ -1649,21 +1661,30 @@ function UI:BuildEditorWidgets(editor)
     self.statusMessage = statusMsg
 end
 
-function UI:RefreshMouseoverControls(mode)
+function UI:RefreshMouseoverControls(mode, castLine)
     local normalized = ns.MacroManager.NormalizeMouseoverMode(mode)
+    local hasManualMo = ns.Engine.InferMouseoverModeFromCastLine(castLine) ~= nil
     if self.edMouseoverCb then
         self.edMouseoverCb:SetChecked(normalized and true or false)
     end
+    local showPills = (normalized ~= false) and (not hasManualMo)
     if self.edMouseoverModeLabel then
-        if normalized then
+        if showPills then
             self.edMouseoverModeLabel:Show()
         else
             self.edMouseoverModeLabel:Hide()
         end
     end
+    if self.edMouseoverManualNote then
+        if normalized and hasManualMo then
+            self.edMouseoverManualNote:Show()
+        else
+            self.edMouseoverManualNote:Hide()
+        end
+    end
     if self.edMouseoverModeBtns then
         for m, btn in pairs(self.edMouseoverModeBtns) do
-            if normalized then
+            if showPills then
                 btn:Show()
                 btn:SetSelected(m == normalized)
             else
@@ -1937,10 +1958,51 @@ function UI:RefreshPhrases()
     self.phraseContent:SetHeight(math.max(1, #phrases * PHRASE_ROW_HEIGHT))
 end
 
+function UI:UpdateMacroActionWidgets(entry, status, valid)
+    local inCombat = ns.Compat.InCombatLockdown()
+    if self.edSyncBadge and self.edSaveMacroBtn then
+        if inCombat then
+            self.edSyncBadge:SetText("|cffff9933Unavailable in combat|r")
+            self.edSaveMacroBtn:Disable()
+        elseif not valid or status == "INVALID" then
+            self.edSyncBadge:SetText("|cffff4444Macro Too Long|r")
+            self.edSaveMacroBtn:SetText("Create Macro")
+            self.edSaveMacroBtn:Disable()
+        elseif status == "SYNCED" then
+            self.edSyncBadge:SetText("|cff44dd66Synced|r")
+            self.edSaveMacroBtn:SetText("Update Macro")
+            self.edSaveMacroBtn:Enable()
+        elseif status == "OUT_OF_SYNC" then
+            self.edSyncBadge:SetText("|cffffcc33Out of Sync|r")
+            self.edSaveMacroBtn:SetText("Update Macro")
+            self.edSaveMacroBtn:Enable()
+        elseif status == "CONFLICT" then
+            self.edSyncBadge:SetText("|cffff4444Name Conflict|r")
+            self.edSaveMacroBtn:SetText("Create Macro")
+            self.edSaveMacroBtn:Disable()
+        else
+            self.edSyncBadge:SetText("|cff9999a5Not Created|r")
+            self.edSaveMacroBtn:SetText("Create Macro")
+            self.edSaveMacroBtn:Enable()
+        end
+    end
+
+    if self.edDragBtn and entry then
+        self.edDragBtn.icon:SetTexture(entry.icon or 134400)
+        if status == "SYNCED" or status == "OUT_OF_SYNC" then
+            self.edDragBtn.icon:SetDesaturated(false)
+            self.edDragBtn:SetAlpha(1.0)
+        else
+            self.edDragBtn.icon:SetDesaturated(true)
+            self.edDragBtn:SetAlpha(0.5)
+        end
+    end
+end
+
 function UI:RefreshMacroPreviewOnly()
     local entry = self:GetSelectedSpell()
     if not (entry and self.edMacroPreview) then
-        return
+        return nil
     end
     local body, byteLen, valid = ns.MacroManager.BuildMacroBody(entry)
     self.edMacroPreview:SetText(body)
@@ -1951,33 +2013,9 @@ function UI:RefreshMacroPreviewOnly()
         self.edMacroBytes:SetTextColor(1, 0.3, 0.3)
     end
 
-    if self.edSyncBadge and self.edSaveMacroBtn then
-        if ns.Compat.InCombatLockdown() then
-            self.edSyncBadge:SetText("|cffff9933Unavailable in combat|r")
-            self.edSaveMacroBtn:Disable()
-        elseif not valid then
-            self.edSyncBadge:SetText("|cffff4444Macro Too Long|r")
-            self.edSaveMacroBtn:Disable()
-        else
-            local status = ns.MacroManager.GetSyncStatus(entry)
-            if status == "SYNCED" then
-                self.edSyncBadge:SetText("|cff44dd66Synced|r")
-                self.edSaveMacroBtn:SetText("Update Macro")
-                self.edSaveMacroBtn:Enable()
-            elseif status == "OUT_OF_SYNC" then
-                self.edSyncBadge:SetText("|cffffcc33Out of Sync|r")
-                self.edSaveMacroBtn:SetText("Update Macro")
-                self.edSaveMacroBtn:Enable()
-            elseif status == "CONFLICT" then
-                self.edSyncBadge:SetText("|cffff4444Name Conflict|r")
-                self.edSaveMacroBtn:Disable()
-            else
-                self.edSyncBadge:SetText("|cff9999a5Not Created|r")
-                self.edSaveMacroBtn:SetText("Create Macro")
-                self.edSaveMacroBtn:Enable()
-            end
-        end
-    end
+    local status = valid and ns.MacroManager.GetSyncStatus(entry) or "INVALID"
+    self:UpdateMacroActionWidgets(entry, status, valid)
+    return status
 end
 
 function UI:RefreshMacroState()
@@ -2004,43 +2042,6 @@ function UI:RefreshMacroState()
         self.edSlotUsage:SetTextColor(1, 0.35, 0.35)
     else
         self.edSlotUsage:SetTextColor(0.7, 0.7, 0.75)
-    end
-
-    local status = ns.MacroManager.GetSyncStatus(entry)
-    local inCombat = ns.Compat.InCombatLockdown()
-
-    if inCombat then
-        self.edSyncBadge:SetText("|cffff9933Unavailable in combat|r")
-        self.edSaveMacroBtn:Disable()
-    elseif status == "SYNCED" then
-        self.edSyncBadge:SetText("|cff44dd66Synced|r")
-        self.edSaveMacroBtn:SetText("Update Macro")
-        self.edSaveMacroBtn:Enable()
-    elseif status == "OUT_OF_SYNC" then
-        self.edSyncBadge:SetText("|cffffcc33Out of Sync|r")
-        self.edSaveMacroBtn:SetText("Update Macro")
-        self.edSaveMacroBtn:Enable()
-    elseif status == "CONFLICT" then
-        self.edSyncBadge:SetText("|cffff4444Name Conflict|r")
-        self.edSaveMacroBtn:SetText("Create Macro")
-        self.edSaveMacroBtn:Disable()
-    elseif status == "INVALID" then
-        self.edSyncBadge:SetText("|cffff4444Macro Too Long|r")
-        self.edSaveMacroBtn:SetText("Create Macro")
-        self.edSaveMacroBtn:Disable()
-    else
-        self.edSyncBadge:SetText("|cff9999a5Not Created|r")
-        self.edSaveMacroBtn:SetText("Create Macro")
-        self.edSaveMacroBtn:Enable()
-    end
-
-    self.edDragBtn.icon:SetTexture(entry.icon or 134400)
-    if status == "SYNCED" or status == "OUT_OF_SYNC" then
-        self.edDragBtn.icon:SetDesaturated(false)
-        self.edDragBtn:SetAlpha(1.0)
-    else
-        self.edDragBtn.icon:SetDesaturated(true)
-        self.edDragBtn:SetAlpha(0.5)
     end
 end
 
@@ -2075,7 +2076,7 @@ function UI:RefreshEditor()
     self.suppressSync = false
 
     self:RefreshChannelButtons(entry.channel)
-    self:RefreshMouseoverControls(entry.macro.mouseover)
+    self:RefreshMouseoverControls(entry.macro.mouseover, entry.macro.castLine)
     self:RefreshPhrases()
     self:RefreshHint()
     self:RefreshMacroState()
