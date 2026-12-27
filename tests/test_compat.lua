@@ -375,5 +375,29 @@ T.test("ExpandTokens filters harm/dead targets and supports Auto Self-Cast on he
             macro = { castLine = "/cast Penance", mouseover = "any" },
         }
         T.assert_eq(ns.Engine.ExpandTokens("Mend %t!", penanceEntry), "Mend Alaria!")
+
+        -- Live EvaluateTrigger (no injected unitNameFn) uses Compat.GetUnitNameForMode, not raw GetUnitName
+        units.target = { exists = true, name = "Ragnaros", friendly = false, canAssist = false, attackable = true, dead = false }
+        units.mouseover = { exists = false }
+        local shieldLive = {
+            key = "pw_shield",
+            spellName = "Power Word: Shield",
+            enabled = true,
+            chance = 100,
+            channel = "SAY",
+            cooldown = 0,
+            requireReady = false,
+            phrases = { "Iron ward on %t!" },
+            macro = { castLine = "/cast Power Word: Shield", mouseover = "help" },
+        }
+        local liveRes = ns.Engine.EvaluateTrigger(shieldLive, {
+            nowFn = function() return 50 end,
+            randomFn = function() return 0.0 end,
+            sendFn = function() return true end,
+            cooldownState = {},
+            bagState = {},
+        })
+        T.assert_true(liveRes.triggered)
+        T.assert_eq(liveRes.phrase, "Iron ward on Alaria!")
     end)
 end)

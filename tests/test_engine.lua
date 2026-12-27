@@ -429,3 +429,63 @@ T.test("ExpandTokens supports %m and resolves %t to mouseover target on mouseove
     local created = Engine.CreateSpellEntry({ spellName = "Flash Heal" }, {}, { mouseover = true })
     T.assert_true(created.macro.mouseover ~= false)
 end)
+
+T.test("EvaluateTrigger prefers non-%t phrases when target name is unavailable or secret", function()
+    local entry = {
+        key = "pyroblast",
+        spellName = "Pyroblast",
+        enabled = true,
+        chance = 100,
+        channel = "SAY",
+        cooldown = 0,
+        requireReady = false,
+        noRepeat = true,
+        phrases = { "The crucible claims you, %t.", "All things return to cinders." },
+    }
+
+    -- Target unavailable (e.g. secret value in combat/instance): picks targetless phrase instead of "someone"
+    local resNoTarget = Engine.EvaluateTrigger(entry, {
+        nowFn = function() return 10 end,
+        randomFn = function() return 0.0 end,
+        unitNameFn = function() return nil end,
+        sendFn = function() return true end,
+        cooldownState = {},
+        bagState = {},
+    })
+    T.assert_true(resNoTarget.triggered)
+    T.assert_eq(resNoTarget.phrase, "All things return to cinders.")
+
+    -- When target IS resolvable, %t phrase is eligible again
+    local resWithTarget = Engine.EvaluateTrigger(entry, {
+        nowFn = function() return 20 end,
+        randomFn = function() return 0.0 end,
+        unitNameFn = function(u) return u == "target" and "Ragnaros" or nil end,
+        sendFn = function() return true end,
+        cooldownState = {},
+        bagState = {},
+    })
+    T.assert_true(resWithTarget.triggered)
+    T.assert_eq(resWithTarget.phrase, "The crucible claims you, Ragnaros.")
+
+    -- When ALL phrases require %t and target is unavailable, falls back to "someone"
+    local allTargetEntry = {
+        key = "only_t",
+        spellName = "Fireball",
+        enabled = true,
+        chance = 100,
+        channel = "SAY",
+        cooldown = 0,
+        requireReady = false,
+        phrases = { "Ashes to ashes, %t." },
+    }
+    local resFallback = Engine.EvaluateTrigger(allTargetEntry, {
+        nowFn = function() return 30 end,
+        randomFn = function() return 0.0 end,
+        unitNameFn = function() return nil end,
+        sendFn = function() return true end,
+        cooldownState = {},
+        bagState = {},
+    })
+    T.assert_true(resFallback.triggered)
+    T.assert_eq(resFallback.phrase, "Ashes to ashes, someone.")
+end)
