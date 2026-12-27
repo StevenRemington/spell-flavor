@@ -2,6 +2,12 @@
 
 All notable changes to **SpellFlavor** are documented in this file.
 
+## [2.2.0] - 2026-12-27
+
+### Changed
+- **Removed dynamic placeholders (`%t`, `%m`, `%f`, `%s`, `%p`)**: Because Blizzard's Midnight (12.x) Secret Values system prevents addons from reading and sending unit names in combat and instanced content, dynamic token expansion has been removed so phrases always read naturally in every setting.
+- **UI**: Removed placeholder hints from the editor, Bulk Add modal, and Mouseover Cast tooltip, expanding the Flavor Phrases list to use the reclaimed space.
+
 ## [2.1.1] - 2026-12-27
 
 ### Fixed

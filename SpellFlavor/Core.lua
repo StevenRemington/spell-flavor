@@ -2,7 +2,7 @@ local addonName, ns = ...
 ns = ns or {}
 
 ns.name = addonName or "SpellFlavor"
-ns.version = "2.1.1"
+ns.version = "2.2.0"
 
 local SCHEMA_VERSION = 2
 
