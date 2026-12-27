@@ -102,20 +102,6 @@ T.test("ParseBulkPhrases parses multi-line text and reports oversized lines", fu
     T.assert_eq(errs[1].line, 4)
 end)
 
-T.test("ExpandTokens replaces %t, %f, %s, %p safely with fallbacks", function()
-    local entry = { spellName = "Pyroblast" }
-    local units = { target = "Onyxia", player = "Jaina" }
-    local unitFn = function(u) return units[u] end
-
-    local out1 = Engine.ExpandTokens("%p casts %s at %t (focus: %f)!", entry, unitFn)
-    T.assert_eq(out1, "Jaina casts Pyroblast at Onyxia (focus: someone)!")
-
-    -- Uppercase tokens and no target
-    units.target = nil
-    local out2 = Engine.ExpandTokens("Watch out, %T!", entry, unitFn)
-    T.assert_eq(out2, "Watch out, someone!")
-end)
-
 T.test("ResolveChannel handles group channels safely and respects fallbackToSay", function()
     T.assert_eq(Engine.ResolveChannel("SAY", {}, false), "SAY")
     T.assert_eq(Engine.ResolveChannel("PARTY", { inGroup = true }, false), "PARTY")
@@ -176,7 +162,7 @@ T.test("PickPhrase shuffle bag exhausts all phrases and avoids back-to-back repe
     T.assert_true(p4 ~= prev, "Reshuffled bag must avoid repeating last phrase immediately")
 end)
 
-T.test("EvaluateTrigger speaks when roll < chance, expands tokens, and starts cooldown", function()
+T.test("EvaluateTrigger speaks when roll < chance and starts cooldown", function()
     local sent = {}
     local cooldowns = {}
     local bags = {}
@@ -197,21 +183,20 @@ T.test("EvaluateTrigger speaks when roll < chance, expands tokens, and starts co
         cooldown = 10,
         requireReady = true,
         noRepeat = false,
-        phrases = { "First!", "Burn, %t!" },
+        phrases = { "First!", "Burn in flame!" },
     }
 
     local res1 = Engine.EvaluateTrigger(entry, {
         nowFn = function() return now end,
         randomFn = fakeRandom,
         readyFn = function() return true end,
-        unitNameFn = function(u) return u == "target" and "Ragnaros" or nil end,
         sendFn = function(msg, ch) sent[#sent + 1] = { msg = msg, ch = ch } end,
         cooldownState = cooldowns,
         bagState = bags,
     })
 
     T.assert_true(res1.triggered)
-    T.assert_eq(res1.phrase, "Burn, Ragnaros!")
+    T.assert_eq(res1.phrase, "Burn in flame!")
     T.assert_eq(res1.channel, "YELL")
     T.assert_eq(#sent, 1)
 
@@ -377,50 +362,12 @@ T.test("EvaluateTrigger does not consume cooldown or shuffle bag when sendFn fai
     T.assert_eq(#bags.arcane.remaining, 1)
 end)
 
-T.test("ExpandTokens supports %m and resolves %t to mouseover target on mouseover spells", function()
-    local units = { target = "Ragnaros", mouseover = "Tankbro", player = "Alaria" }
-    local mockUnit = function(u) return units[u] end
-
-    -- Non-mouseover spell: %t prefers target and falls back to mouseover when target is nil
-    local normalEntry = {
-        spellName = "Flash Heal",
-        macro = { castLine = "/cast Flash Heal", mouseover = false },
-    }
-    T.assert_eq(Engine.ExpandTokens("Healing %t (hover %m)", normalEntry, mockUnit), "Healing Ragnaros (hover Tankbro)")
-
-    units.target = nil
-    T.assert_eq(Engine.ExpandTokens("Healing %t", normalEntry, mockUnit), "Healing Tankbro")
-    units.target = "Ragnaros"
-
-    -- Mouseover-enabled spell: %t prefers mouseover, falls back to target, then player on Help self-cast
-    local moEntry = {
-        spellName = "Flash Heal",
-        macro = { castLine = "/cast Flash Heal", mouseover = "help" },
-    }
-    T.assert_eq(Engine.ExpandTokens("Stand firm, %t!", moEntry, mockUnit), "Stand firm, Tankbro!")
-
-    units.mouseover = nil
-    T.assert_eq(Engine.ExpandTokens("Stand firm, %t!", moEntry, mockUnit), "Stand firm, Ragnaros!")
-
-    units.target = nil
-    T.assert_eq(Engine.ExpandTokens("Stand firm, %t!", moEntry, mockUnit), "Stand firm, Alaria!")
-    units.target = "Ragnaros"
-
-    -- Manual @mouseover in castLine also makes %t mouseover-aware
-    units.mouseover = "Healerbro"
-    local manualMoEntry = {
-        spellName = "Resurrection",
-        macro = { castLine = "/cast [@mouseover,help,dead][] Resurrection", mouseover = false },
-    }
-    local capturedMode = nil
-    local modeUnit = function(u, mode)
-        if u == "mouseover" then
-            capturedMode = mode
-        end
-        return units[u]
-    end
-    T.assert_eq(Engine.ExpandTokens("Rise, %t!", manualMoEntry, modeUnit), "Rise, Healerbro!")
-    T.assert_eq(capturedMode, "dead")
+T.test("InferMouseoverModeFromCastLine and CreateSpellEntry mouseover defaults work cleanly", function()
+    T.assert_eq(Engine.InferMouseoverModeFromCastLine("/cast [@mouseover,help,dead][] Resurrection"), "dead")
+    T.assert_eq(Engine.InferMouseoverModeFromCastLine("/cast [@mouseover,help,nodead][] Flash Heal"), "help")
+    T.assert_eq(Engine.InferMouseoverModeFromCastLine("/cast [@mouseover,harm,nodead][] Mind Blast"), "harm")
+    T.assert_eq(Engine.InferMouseoverModeFromCastLine("/cast [@mouseover,exists,nodead][] Penance"), "any")
+    T.assert_eq(Engine.InferMouseoverModeFromCastLine("/cast Fireball"), nil)
 
     -- CreateSpellEntry respects defaults.mouseover and avoids 'mouseover' reserved slash key
     local key = Engine.GenerateUniqueKey("Mouseover", {})
@@ -428,64 +375,4 @@ T.test("ExpandTokens supports %m and resolves %t to mouseover target on mouseove
 
     local created = Engine.CreateSpellEntry({ spellName = "Flash Heal" }, {}, { mouseover = true })
     T.assert_true(created.macro.mouseover ~= false)
-end)
-
-T.test("EvaluateTrigger prefers non-%t phrases when target name is unavailable or secret", function()
-    local entry = {
-        key = "pyroblast",
-        spellName = "Pyroblast",
-        enabled = true,
-        chance = 100,
-        channel = "SAY",
-        cooldown = 0,
-        requireReady = false,
-        noRepeat = true,
-        phrases = { "The crucible claims you, %t.", "All things return to cinders." },
-    }
-
-    -- Target unavailable (e.g. secret value in combat/instance): picks targetless phrase instead of "someone"
-    local resNoTarget = Engine.EvaluateTrigger(entry, {
-        nowFn = function() return 10 end,
-        randomFn = function() return 0.0 end,
-        unitNameFn = function() return nil end,
-        sendFn = function() return true end,
-        cooldownState = {},
-        bagState = {},
-    })
-    T.assert_true(resNoTarget.triggered)
-    T.assert_eq(resNoTarget.phrase, "All things return to cinders.")
-
-    -- When target IS resolvable, %t phrase is eligible again
-    local resWithTarget = Engine.EvaluateTrigger(entry, {
-        nowFn = function() return 20 end,
-        randomFn = function() return 0.0 end,
-        unitNameFn = function(u) return u == "target" and "Ragnaros" or nil end,
-        sendFn = function() return true end,
-        cooldownState = {},
-        bagState = {},
-    })
-    T.assert_true(resWithTarget.triggered)
-    T.assert_eq(resWithTarget.phrase, "The crucible claims you, Ragnaros.")
-
-    -- When ALL phrases require %t and target is unavailable, falls back to "someone"
-    local allTargetEntry = {
-        key = "only_t",
-        spellName = "Fireball",
-        enabled = true,
-        chance = 100,
-        channel = "SAY",
-        cooldown = 0,
-        requireReady = false,
-        phrases = { "Ashes to ashes, %t." },
-    }
-    local resFallback = Engine.EvaluateTrigger(allTargetEntry, {
-        nowFn = function() return 30 end,
-        randomFn = function() return 0.0 end,
-        unitNameFn = function() return nil end,
-        sendFn = function() return true end,
-        cooldownState = {},
-        bagState = {},
-    })
-    T.assert_true(resFallback.triggered)
-    T.assert_eq(resFallback.phrase, "Ashes to ashes, someone.")
 end)

@@ -273,17 +273,6 @@ function Compat.IsSpellReady(spellNameOrID, opts)
     return true, nil
 end
 
-function Compat.GetUnitName(unit)
-    if not (_G and _G.UnitName) then
-        return nil
-    end
-    local ok, name = pcall(_G.UnitName, unit)
-    if ok and not IsSecret(name) and type(name) == "string" and name ~= "" then
-        return name
-    end
-    return nil
-end
-
 function Compat.IsSpellHelpful(spellNameOrID)
     if not spellNameOrID then
         return false
@@ -339,7 +328,7 @@ function Compat.UnitMatchesMode(unit, mode)
         if not ok or IsSecret(exists) or not exists then
             return false
         end
-    elseif not Compat.GetUnitName(unit) then
+    else
         return false
     end
 
@@ -413,19 +402,6 @@ function Compat.UnitMatchesMode(unit, mode)
     end
 
     return true
-end
-
--- Resolves unit name only when the unit satisfies the macro conditional mode ("help", "harm", "dead", "any")
-function Compat.GetUnitNameForMode(unit, mode)
-    if not Compat.UnitMatchesMode(unit, mode) then
-        return nil
-    end
-    return Compat.GetUnitName(unit)
-end
-
--- Resolves "mouseover" unit name only when the unit satisfies the macro conditional mode
-function Compat.GetMouseoverTargetName(mode)
-    return Compat.GetUnitNameForMode("mouseover", mode)
 end
 
 function Compat.GetPlayerContext()

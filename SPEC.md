@@ -28,7 +28,7 @@ To support unlimited phrases of arbitrary length while remaining 100% compliant 
 
 When the player presses the macro:
 1. WoW invokes `/sf <key>` inside the hardware-event context.
-2. SpellFlavor checks global mute, quiet-zone filters, spell readiness (optional), anti-spam cooldown, and probability roll; selects a non-repeating phrase; expands tokens (`%t`, `%f`, `%s`, `%p`); and outputs it to the configured chat channel (`SAY`, `YELL`, `EMOTE`, `PARTY`, `RAID`, or `INSTANCE_CHAT`).
+2. SpellFlavor checks global mute, quiet-zone filters, spell readiness (optional), anti-spam cooldown, and probability roll; selects a non-repeating phrase; and outputs it to the configured chat channel (`SAY`, `YELL`, `EMOTE`, `PARTY`, `RAID`, or `INSTANCE_CHAT`).
 3. WoW casts the spell as normal (`#showtooltip` inspects `/cast` for the live icon and tooltip).
 
 ---
@@ -277,7 +277,7 @@ tests/
 - **No-repeat shuffle bag** (`noRepeat`): Exhausts all phrases before reshuffling and avoids back-to-back repeats across reshuffles.
 - **Global Mute (`/sf mute`)**: Account-wide quick mute toggle in the main UI header, slash command, and Minimap right-click.
 - **Quiet Zone / Context Filters**: Auto-suppress phrases in Raids, Dungeons, PvP (BGs/Arenas), Cities/Rested areas, or while Stealthed.
-- **Dynamic Placeholders**: `%t` (target name), `%f` (focus name), `%s` (spell name), `%p` (player name) with safe fallbacks.
+- **First-Class Mouseover Cast**: Per-spell and bulk `@mouseover` macro wrapping (`Help`, `Harm`, `Any`, `Dead`) with automatic target-kind detection.
 - **Group Chat Channels**: `PARTY`, `RAID`, and `INSTANCE_CHAT` with safe group-state resolution (prevents "You are not in a raid/party" errors when solo).
 - **Bulk Phrase Import**: Multi-line paste dialog to add many phrases at once.
 - **Sync All Macros**: One-click batch sync for all missing or out-of-sync macros.

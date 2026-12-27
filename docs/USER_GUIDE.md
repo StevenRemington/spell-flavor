@@ -30,19 +30,6 @@ Spells already configured show a green **Added** badge; clicking one jumps direc
 - Click **`Bulk Add`** to paste many phrases at once (one phrase per line).
 - Click directly inside any existing phrase to edit it inline (**Enter** saves; **Escape** cancels). Click **`x`** to remove a phrase.
 
-### Dynamic Placeholders
-Use these tokens anywhere inside a phrase (case-insensitive):
-
-| Token | Replaced With | Fallback When Unavailable |
-| --- | --- | --- |
-| `%t` | Current target's name *(or matching mouseover target on Mouseover Cast spells)* | `someone` |
-| `%m` | Current mouseover unit's name | `someone` |
-| `%f` | Current focus's name | `someone` |
-| `%s` | Configured spell's name | `a spell` |
-| `%p` | Your character's name | `I` |
-
-*Example*: `Burn, %t! Taste my %s!`
-
 ### Testing Locally
 - Click **`Test Preview`** to print a random phrase locally to your chat frame (nobody else sees it).
 - **Shift-Click `Test Preview`** (or run `/sf test <key>`) to simulate a full probability roll against your configured `%` chance.

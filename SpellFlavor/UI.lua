@@ -453,7 +453,7 @@ function UI:OpenBulkModal()
         info:SetPoint("TOPLEFT", 16, -40)
         info:SetPoint("TOPRIGHT", -16, -40)
         info:SetJustifyH("LEFT")
-        info:SetText("Paste or type multiple phrases below — one phrase per line (max 255 bytes each). Tokens supported: %t, %m, %f, %s, %p.")
+        info:SetText("Paste or type multiple phrases below — one phrase per line (max 255 bytes each).")
 
         local boxFrame = CreateFrame("Frame", nil, f, ns.Compat.GetBackdropTemplate())
         boxFrame:SetPoint("TOPLEFT", 14, -74)
@@ -1285,14 +1285,10 @@ function UI:BuildEditorWidgets(editor)
     bulkBtn:SetScript("OnClick", function() self:OpenBulkModal() end)
     AttachTooltip(bulkBtn, "Bulk Add Phrases", "Paste multiple phrases at once (one phrase per line).")
 
-    local tokenHint = editor:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    tokenHint:SetPoint("TOPLEFT", phrasesHeader, "BOTTOMLEFT", 0, -2)
-    tokenHint:SetText("Tokens: %t target/mouseover   %m mouseover   %f focus   %s spell   %p player")
-
     local phrasesBox = CreateFrame("Frame", nil, editor, ns.Compat.GetBackdropTemplate())
-    phrasesBox:SetPoint("TOPLEFT", settingsBox, "BOTTOMLEFT", 0, -42)
-    phrasesBox:SetPoint("TOPRIGHT", settingsBox, "BOTTOMRIGHT", 0, -42)
-    phrasesBox:SetHeight(134)
+    phrasesBox:SetPoint("TOPLEFT", settingsBox, "BOTTOMLEFT", 0, -30)
+    phrasesBox:SetPoint("TOPRIGHT", settingsBox, "BOTTOMRIGHT", 0, -30)
+    phrasesBox:SetHeight(146)
     ApplyPanelBackdrop(phrasesBox)
 
     local phraseScroll = CreateFrame("ScrollFrame", "SpellFlavorPhraseScroll", phrasesBox, "UIPanelScrollFrameTemplate")
@@ -1443,7 +1439,7 @@ function UI:BuildEditorWidgets(editor)
         macroBox,
         "Mouseover Cast",
         "Mouseover Cast",
-        "Wraps your cast line with [@mouseover,...][] so casting over unit frames or characters targets your mouseover first and falls back to your normal target.\n\nAlso makes %t resolve to your mouseover target."
+        "Wraps your cast line with [@mouseover,...][] so casting over unit frames or characters targets your mouseover first and falls back to your normal target."
     )
     mouseoverCb:SetPoint("TOPLEFT", 8, -55)
     mouseoverCb:SetScript("OnClick", function(cb)

@@ -6,7 +6,7 @@ This document defines the architecture, WoW runtime invariants, testing workflow
 
 ## 1. Project Overview
 
-**SpellFlavor** is a zero-dependency World of Warcraft addon that lets players author spell macros with randomized flavor phrases, custom trigger probabilities, dynamic placeholders, anti-spam cooldowns, quiet zone filters, account-wide presets, and `SF1:` import/export strings.
+**SpellFlavor** is a zero-dependency World of Warcraft addon that lets players author spell macros with randomized flavor phrases, custom trigger probabilities, Mouseover Cast support, anti-spam cooldowns, quiet zone filters, account-wide presets, and `SF1:` import/export strings.
 
 - **Repository**: `https://github.com/StevenRemington/spell-flavor`
 - **CurseForge Project ID**: `1902233`
@@ -27,7 +27,7 @@ spell-flavor/
 ├── SpellFlavor/                 # Addon folder packaged as SpellFlavor/ inside WoW AddOns/
 │   ├── SpellFlavor.toc          # Manifest (Interface list, SavedVariables, exact load order)
 │   ├── Compat.lua               # 1. Retail / Forever / Classic API abstraction layer
-│   ├── Engine.lua               # 2. Pure runtime logic (keys, sanitization, RNG, shuffle bag, tokens, zones)
+│   ├── Engine.lua               # 2. Pure runtime logic (keys, sanitization, RNG, shuffle bag, zones)
 │   ├── MacroManager.lua         # 3. Macro builder, Create/Edit/Delete/Pickup, SyncAll, conflict protection
 │   ├── Serializer.lua           # 4. Pure-Lua Base64 & SF1: import/export serialization
 │   ├── SpellBook.lua            # 5. Spellbook search wrapper over Compat.GetPlayerSpellbookSpells
@@ -37,7 +37,7 @@ spell-flavor/
 │   └── UI.lua                   # 9. Two-pane editor & modals (Quiet Zones, Bulk Add, Presets, Import/Export)
 ├── tests/                       # Standalone unit test suite (runs outside WoW)
 │   ├── run_tests.lua            # Minimal test harness mimicking WoW's (addonName, ns) chunk loading
-│   ├── test_engine.lua          # Engine, sanitization, tokens, channels, shuffle bag, cooldown tests
+│   ├── test_engine.lua          # Engine, sanitization, channels, shuffle bag, cooldown tests
 │   ├── test_macro_manager.lua   # Macro formatting, collisions, conflict protection, SyncAll tests
 │   ├── test_serializer.lua      # Base64, SF1: roundtrip, injection rejection, presets, Core DB tests
 │   └── test_compat.lua          # Compat.IsSpellReady tests with mocked WoW globals
@@ -107,7 +107,7 @@ Never violate these rules:
 ## 4. Architecture & UI Invariants
 
 ### Separation of Concerns
-- **Pure/injectable logic** (`Engine.lua`, `MacroManager.lua`, `Serializer.lua`): Accept injectable functions/APIs (`nowFn`, `randomFn`, `sendFn`, `readyFn`, `contextFn`, `unitNameFn`, `api`) so all edge cases are deterministically unit-tested outside WoW.
+- **Pure/injectable logic** (`Engine.lua`, `MacroManager.lua`, `Serializer.lua`): Accept injectable functions/APIs (`nowFn`, `randomFn`, `sendFn`, `readyFn`, `contextFn`, `api`) so all edge cases are deterministically unit-tested outside WoW.
 - **No cooldown/bag burn on failed send**: `Engine.EvaluateTrigger` uses deferred shuffle-bag commit (`PickPhrase(..., true)`) and only updates `cooldownState` and commits the bag pop if `sendFn` does not return `false`.
 - **Group channel routing**: In `Engine.ResolveChannel`, check `context.inInstanceGroup` *before* `context.inRaid` for `PARTY`, `RAID`, and `INSTANCE_CHAT` so LFR and Battlegrounds route to `INSTANCE_CHAT`.
 

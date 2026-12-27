@@ -154,79 +154,45 @@ T.test("GetSpellTargetKind detects help, harm, and dual-use spells across Classi
     end)
 end)
 
-T.test("GetMouseoverTargetName filters mouseover units according to help/harm/dead/any modes", function()
-    local unitState = { exists = true, name = "Tankbro", friendly = true, canAssist = true, attackable = false, dead = false }
+T.test("UnitMatchesMode filters units according to help/harm/dead/any modes", function()
+    local unitState = { exists = true, friendly = true, canAssist = true, attackable = false, dead = false }
     WithMockGlobals({
         UnitExists = function(u) return u == "mouseover" and unitState.exists end,
-        UnitName = function(u) return u == "mouseover" and unitState.name or nil end,
         UnitIsFriend = function(_, u) return u == "mouseover" and unitState.friendly end,
         UnitCanAssist = function(_, u) return u == "mouseover" and unitState.canAssist end,
         UnitCanAttack = function(_, u) return u == "mouseover" and unitState.attackable end,
         UnitIsDeadOrGhost = function(u) return u == "mouseover" and unitState.dead end,
     }, function()
         -- Living friendly ally
-        T.assert_eq(Compat.GetMouseoverTargetName("help"), "Tankbro")
-        T.assert_eq(Compat.GetMouseoverTargetName("any"), "Tankbro")
-        T.assert_eq(Compat.GetMouseoverTargetName("harm"), nil)
-        T.assert_eq(Compat.GetMouseoverTargetName("dead"), nil)
+        T.assert_true(Compat.UnitMatchesMode("mouseover", "help"))
+        T.assert_true(Compat.UnitMatchesMode("mouseover", "any"))
+        T.assert_false(Compat.UnitMatchesMode("mouseover", "harm"))
+        T.assert_false(Compat.UnitMatchesMode("mouseover", "dead"))
 
         -- Dead friendly ally (Resurrection: WoW UnitCanAssist returns false on dead allies while UnitIsFriend is true)
         unitState.dead = true
         unitState.canAssist = false
-        T.assert_eq(Compat.GetMouseoverTargetName("dead"), "Tankbro")
-        T.assert_eq(Compat.GetMouseoverTargetName("help"), nil)
-        T.assert_eq(Compat.GetMouseoverTargetName("any"), nil)
+        T.assert_true(Compat.UnitMatchesMode("mouseover", "dead"))
+        T.assert_false(Compat.UnitMatchesMode("mouseover", "help"))
+        T.assert_false(Compat.UnitMatchesMode("mouseover", "any"))
 
         -- Dead enemy must NOT match dead (Resurrection) mode
         unitState.friendly = false
-        T.assert_eq(Compat.GetMouseoverTargetName("dead"), nil)
+        T.assert_false(Compat.UnitMatchesMode("mouseover", "dead"))
 
         -- Living enemy
-        unitState.name = "Ragnaros"
         unitState.friendly = false
         unitState.canAssist = false
         unitState.attackable = true
         unitState.dead = false
-        T.assert_eq(Compat.GetMouseoverTargetName("harm"), "Ragnaros")
-        T.assert_eq(Compat.GetMouseoverTargetName("any"), "Ragnaros")
-        T.assert_eq(Compat.GetMouseoverTargetName("help"), nil)
-        T.assert_eq(Compat.GetMouseoverTargetName("dead"), nil)
+        T.assert_true(Compat.UnitMatchesMode("mouseover", "harm"))
+        T.assert_true(Compat.UnitMatchesMode("mouseover", "any"))
+        T.assert_false(Compat.UnitMatchesMode("mouseover", "help"))
+        T.assert_false(Compat.UnitMatchesMode("mouseover", "dead"))
 
         -- No mouseover unit
         unitState.exists = false
-        T.assert_eq(Compat.GetMouseoverTargetName("any"), nil)
-    end)
-end)
-
-T.test("ExpandTokens uses Compat self-cast fallback for Help mouseover spells targeting an enemy", function()
-    local units = {
-        player = { exists = true, name = "Alaria", friendly = true, canAssist = true, attackable = false, dead = false },
-        target = { exists = true, name = "Ragnaros", friendly = false, canAssist = false, attackable = true, dead = false },
-        mouseover = { exists = false },
-    }
-    WithMockGlobals({
-        UnitExists = function(u) return units[u] and units[u].exists end,
-        UnitName = function(u) return units[u] and units[u].exists and units[u].name or nil end,
-        UnitIsFriend = function(_, u) return units[u] and units[u].friendly end,
-        UnitCanAssist = function(_, u) return units[u] and units[u].canAssist end,
-        UnitCanAttack = function(_, u) return units[u] and units[u].attackable end,
-        UnitIsDeadOrGhost = function(u) return units[u] and units[u].dead end,
-    }, function()
-        local shieldEntry = {
-            spellName = "Power Word: Shield",
-            macro = { castLine = "/cast Power Word: Shield", mouseover = "help" },
-        }
-        -- Targeting enemy boss with no mouseover -> Auto Self-Cast resolves %t to player name
-        T.assert_eq(ns.Engine.ExpandTokens("Shielding %t!", shieldEntry), "Shielding Alaria!")
-
-        -- Hovering living ally while targeting enemy boss -> resolves %t to ally
-        units.mouseover = { exists = true, name = "Tankbro", friendly = true, canAssist = true, attackable = false, dead = false }
-        T.assert_eq(ns.Engine.ExpandTokens("Shielding %t!", shieldEntry), "Shielding Tankbro!")
-
-        -- Targeting living ally with no mouseover -> resolves %t to ally
-        units.mouseover = { exists = false }
-        units.target = { exists = true, name = "Healerbro", friendly = true, canAssist = true, attackable = false, dead = false }
-        T.assert_eq(ns.Engine.ExpandTokens("Shielding %t!", shieldEntry), "Shielding Healerbro!")
+        T.assert_false(Compat.UnitMatchesMode("mouseover", "any"))
     end)
 end)
 
@@ -289,19 +255,7 @@ T.test("IsSpellReady blocks targeted Harm spells with no/dead target and preserv
     end)
 end)
 
-T.test("GetUnitName checks issecretvalue before string comparison", function()
-    local secretSentinel = setmetatable({}, {
-        __eq = function() error("cannot compare secret value") end,
-    })
-    WithMockGlobals({
-        issecretvalue = function(v) return v == secretSentinel end,
-        UnitName = function() return secretSentinel end,
-    }, function()
-        T.assert_eq(Compat.GetUnitName("target"), nil)
-    end)
-end)
-
-T.test("IsSpellReady succeeds when UnitName is secret and guards secret cooldown/usability fields", function()
+T.test("IsSpellReady guards secret cooldown and usability fields", function()
     local secretSentinel = setmetatable({}, {
         __eq = function() error("cannot compare secret value") end,
     })
@@ -311,7 +265,6 @@ T.test("IsSpellReady succeeds when UnitName is secret and guards secret cooldown
         UnitCastingInfo = function() return nil end,
         UnitChannelInfo = function() return nil end,
         UnitExists = function(u) return u == "target" end,
-        UnitName = function() return secretSentinel end,
         UnitCanAttack = function(_, u) return u == "target" end,
         UnitIsDeadOrGhost = function() return false end,
         SpellHasRange = function() return true end,
@@ -329,7 +282,6 @@ T.test("IsSpellReady succeeds when UnitName is secret and guards secret cooldown
             IsSpellHelpful = function() return false end,
         },
     }, function()
-        -- UnitName is secret, yet UnitExists + UnitCanAttack confirm a valid living enemy -> ready!
         local ready = Compat.IsSpellReady("Shadow Word: Death", {
             castLine = "/cast Shadow Word: Death",
             mouseover = "harm",
@@ -342,62 +294,5 @@ T.test("IsSpellReady succeeds when UnitName is secret and guards secret cooldown
             mouseover = false,
         })
         T.assert_true(readyManual)
-    end)
-end)
-
-T.test("ExpandTokens filters harm/dead targets and supports Auto Self-Cast on helpful Any spells", function()
-    local units = {
-        player = { exists = true, name = "Alaria", friendly = true, canAssist = true, attackable = false, dead = false },
-        target = { exists = true, name = "Tankbro", friendly = true, canAssist = true, attackable = false, dead = false },
-        mouseover = { exists = false },
-    }
-    WithMockGlobals({
-        UnitExists = function(u) return units[u] and units[u].exists end,
-        UnitName = function(u) return units[u] and units[u].exists and units[u].name or nil end,
-        UnitIsFriend = function(_, u) return units[u] and units[u].friendly end,
-        UnitCanAssist = function(_, u) return units[u] and units[u].canAssist end,
-        UnitCanAttack = function(_, u) return units[u] and units[u].attackable end,
-        UnitIsDeadOrGhost = function(u) return units[u] and units[u].dead end,
-        IsHelpfulSpell = function(s) return s == "Penance" end,
-        IsHarmfulSpell = function(s) return s == "Penance" or s == "Silence" end,
-    }, function()
-        -- Harm spell while targeting a friendly ally -> does not name the ally
-        local silenceEntry = {
-            spellName = "Silence",
-            macro = { castLine = "/cast Silence", mouseover = "harm" },
-        }
-        T.assert_eq(ns.Engine.ExpandTokens("Hush, %t!", silenceEntry), "Hush, someone!")
-
-        -- Dual-use Any spell (Penance) with no target & no mouseover -> Auto Self-Cast names player
-        units.target = { exists = false }
-        local penanceEntry = {
-            spellName = "Penance",
-            macro = { castLine = "/cast Penance", mouseover = "any" },
-        }
-        T.assert_eq(ns.Engine.ExpandTokens("Mend %t!", penanceEntry), "Mend Alaria!")
-
-        -- Live EvaluateTrigger (no injected unitNameFn) uses Compat.GetUnitNameForMode, not raw GetUnitName
-        units.target = { exists = true, name = "Ragnaros", friendly = false, canAssist = false, attackable = true, dead = false }
-        units.mouseover = { exists = false }
-        local shieldLive = {
-            key = "pw_shield",
-            spellName = "Power Word: Shield",
-            enabled = true,
-            chance = 100,
-            channel = "SAY",
-            cooldown = 0,
-            requireReady = false,
-            phrases = { "Iron ward on %t!" },
-            macro = { castLine = "/cast Power Word: Shield", mouseover = "help" },
-        }
-        local liveRes = ns.Engine.EvaluateTrigger(shieldLive, {
-            nowFn = function() return 50 end,
-            randomFn = function() return 0.0 end,
-            sendFn = function() return true end,
-            cooldownState = {},
-            bagState = {},
-        })
-        T.assert_true(liveRes.triggered)
-        T.assert_eq(liveRes.phrase, "Iron ward on Alaria!")
     end)
 end)

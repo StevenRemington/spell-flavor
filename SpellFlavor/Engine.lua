@@ -323,126 +323,6 @@ function Engine.InferMouseoverModeFromCastLine(castLine)
     return "any"
 end
 
-local function ResolveUnitToken(lower, entry, unitNameFn, moMode)
-    local getUnit = unitNameFn or (ns.Compat and ns.Compat.GetUnitName) or function() return nil end
-    if lower == "t" then
-        if moMode then
-            local moName
-            local targetName
-            if unitNameFn then
-                moName = unitNameFn("mouseover", moMode)
-                targetName = unitNameFn("target", moMode)
-            elseif ns.Compat and ns.Compat.GetUnitNameForMode then
-                moName = ns.Compat.GetUnitNameForMode("mouseover", moMode)
-                targetName = ns.Compat.GetUnitNameForMode("target", moMode)
-            else
-                moName = getUnit("mouseover")
-                targetName = getUnit("target")
-            end
-            local allowSelfCast = (moMode == "help")
-                or (moMode == "any" and ns.Compat and ns.Compat.IsSpellHelpful and ns.Compat.IsSpellHelpful(entry and (entry.spellName or entry.spellID)))
-            if allowSelfCast then
-                return moName or targetName or getUnit("player")
-            end
-            return moName or targetName
-        end
-        return getUnit("target") or getUnit("mouseover")
-    elseif lower == "m" then
-        return getUnit("mouseover")
-    elseif lower == "f" then
-        return getUnit("focus")
-    elseif lower == "p" then
-        return getUnit("player")
-    end
-    return nil
-end
-
-local function GetEntryMouseoverMode(entry)
-    local moMode = entry and entry.macro and entry.macro.mouseover
-    if moMode == true then
-        return "any"
-    elseif not moMode then
-        return Engine.InferMouseoverModeFromCastLine(entry and entry.macro and entry.macro.castLine)
-    end
-    return moMode
-end
-
-function Engine.FilterResolvablePhrases(validPhrases, entry, unitNameFn)
-    if type(validPhrases) ~= "table" or #validPhrases <= 1 then
-        return validPhrases
-    end
-
-    local moMode = GetEntryMouseoverMode(entry)
-    local resolved = {}
-    local function CanResolve(token)
-        if resolved[token] == nil then
-            resolved[token] = (ResolveUnitToken(token, entry, unitNameFn, moMode) ~= nil)
-        end
-        return resolved[token]
-    end
-
-    local preferred = {}
-    for i = 1, #validPhrases do
-        local p = validPhrases[i]
-        local ok = true
-        if p:find("%%") then
-            if p:find("%%[tT]") and not CanResolve("t") then
-                ok = false
-            elseif p:find("%%[mM]") and not CanResolve("m") then
-                ok = false
-            elseif p:find("%%[fF]") and not CanResolve("f") then
-                ok = false
-            end
-        end
-        if ok then
-            preferred[#preferred + 1] = p
-        end
-    end
-
-    if #preferred > 0 then
-        return preferred
-    end
-    return validPhrases
-end
-
-function Engine.ExpandTokens(phrase, entry, unitNameFn)
-    if type(phrase) ~= "string" then
-        return ""
-    end
-    if not phrase:find("%%") then
-        return phrase
-    end
-
-    local spellName = (entry and entry.spellName) or "a spell"
-    local moMode = GetEntryMouseoverMode(entry)
-
-    local cache = {}
-    local function Lookup(token)
-        local lower = token:lower()
-        if cache[lower] ~= nil then
-            return cache[lower]
-        end
-        local value
-        if lower == "t" or lower == "m" or lower == "f" then
-            value = ResolveUnitToken(lower, entry, unitNameFn, moMode) or "someone"
-        elseif lower == "p" then
-            value = ResolveUnitToken("p", entry, unitNameFn, moMode) or "I"
-        elseif lower == "s" then
-            value = spellName
-        else
-            return "%" .. token
-        end
-        cache[lower] = value
-        return value
-    end
-
-    local expanded = phrase:gsub("%%([tTfFsSpPmM])", Lookup)
-    if #expanded > Engine.MAX_PHRASE_BYTES then
-        expanded = Engine.TruncateUTF8(expanded, Engine.MAX_PHRASE_BYTES)
-    end
-    return expanded
-end
-
 function Engine.CreateSpellEntry(params, existingSpells, defaults)
     defaults = defaults or {}
     local spellName = Engine.Trim(params and params.spellName or "")
@@ -697,7 +577,6 @@ function Engine.EvaluateTrigger(entry, opts)
     local randomFn = opts.randomFn or math.random
     local sendFn = opts.sendFn or (ns.Compat and ns.Compat.SendChatMessage)
     local readyFn = opts.readyFn or (ns.Compat and ns.Compat.IsSpellReady)
-    local unitNameFn = opts.unitNameFn
     local cooldownState = opts.cooldownState or defaultCooldownState
     local bagState = opts.bagState or defaultBagState
 
@@ -758,9 +637,7 @@ function Engine.EvaluateTrigger(entry, opts)
         end
     end
 
-    local candidatePhrases = Engine.FilterResolvablePhrases(validPhrases, entry, unitNameFn)
-    local rawPhrase, commitBag = Engine.PickPhrase(key, candidatePhrases, entry.noRepeat ~= false, randomFn, bagState, dryRun, true)
-    local phrase = Engine.ExpandTokens(rawPhrase, entry, unitNameFn)
+    local phrase, commitBag = Engine.PickPhrase(key, validPhrases, entry.noRepeat ~= false, randomFn, bagState, dryRun, true)
 
     if not dryRun then
         if sendFn then

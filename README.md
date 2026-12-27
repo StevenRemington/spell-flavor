@@ -8,7 +8,7 @@ Supports **WoW Forever (`_forever_`)**, **Retail**, **Classic Era / Anniversary*
 
 - **Spellbook Picker**: Browse and filter active spells directly from your character's spellbook, or enter custom spell names manually.
 - **Unlimited Flavor Phrases & Bulk Add**: Add, edit, and remove unlimited phrases per spell (without hitting WoW's 255-character macro limit), or paste many phrases at once with **Bulk Add**.
-- **Dynamic Placeholders**: Use `%t` (target name), `%f` (focus name), `%s` (spell name), and `%p` (player name) inside phrases with safe fallbacks.
+- **First-Class Mouseover Cast**: Toggle per-spell or bulk Mouseover Cast (`Help`, `Harm`, `Any`, `Dead`) with automatic target-kind detection, plus `/sf mouseover on | off`.
 - **Configurable Trigger Chance (`0–100%`) & No-Repeat Shuffle Bag**: Set the exact chance any phrase is spoken, and cycle through every phrase before repeating.
 - **Chat Channels**: **Say (`/s`)**, **Yell (`/y`)**, **Emote (`/e`)**, **Party (`/p`)**, **Raid (`/ra`)**, and **Instance (`/i`)** with automatic group-channel routing and optional solo fallback to `/say`.
 - **Smart Anti-Spam & Readiness Check**:
@@ -52,6 +52,7 @@ Make sure `SpellFlavor.toc` sits directly inside `...\Interface\AddOns\SpellFlav
 | `/sf` or `/spellflavor` | Open or close the SpellFlavor window |
 | `/sf mute` / `/sf unmute` | Toggle or set global mute |
 | `/sf sync` | Sync all configured spell macros |
+| `/sf mouseover on \| off` | Enable or disable Mouseover Cast on targeted spells |
 | `/sf minimap` | Show or hide the minimap button |
 | `/sf test <key>` | Simulate a probability roll locally in chat |
 | `/sf <key>` | Trigger a configured spell's flavor phrase (invoked by generated macros) |

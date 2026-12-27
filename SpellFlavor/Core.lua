@@ -435,7 +435,7 @@ function ns:TestSpell(key, forceSpeak)
 
     if forceSpeak then
         local idx = math.random(1, #validPhrases)
-        local phrase = ns.Engine.ExpandTokens(validPhrases[idx], entry)
+        local phrase = validPhrases[idx]
         local label = ns.Engine.CHANNEL_LABELS[entry.channel] or entry.channel
         self:Print(string.format("Preview [%s] (%s): %s%s", label, entry.spellName, phrase, note))
         return
