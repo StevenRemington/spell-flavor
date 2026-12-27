@@ -108,6 +108,14 @@ local function SerializeEntries(entries)
     for i = 1, #entries do
         local e = entries[i]
         if type(e) == "table" and e.spellName then
+            local moMode = ""
+            if e.macro and e.macro.mouseover then
+                if ns.MacroManager and ns.MacroManager.NormalizeMouseoverMode then
+                    moMode = ns.MacroManager.NormalizeMouseoverMode(e.macro.mouseover) or ""
+                elseif type(e.macro.mouseover) == "string" then
+                    moMode = e.macro.mouseover
+                end
+            end
             local header = table.concat({
                 "S",
                 EscapeField(e.spellName),
@@ -119,6 +127,7 @@ local function SerializeEntries(entries)
                 e.fallbackToSay and "1" or "0",
                 EscapeField((e.macro and e.macro.castLine) or ""),
                 EscapeField((e.macro and e.macro.name) or ""),
+                moMode,
             }, "|")
             lines[#lines + 1] = header
 
@@ -205,6 +214,15 @@ function Serializer.ImportString(str)
                 if tag == "S" then
                     local spellName = ns.Engine.Trim(UnescapeField(fields[2] or ""))
                     if spellName ~= "" then
+                        local moMode = false
+                        local rawMo = UnescapeField(fields[11] or "")
+                        if rawMo ~= "" then
+                            if ns.MacroManager and ns.MacroManager.NormalizeMouseoverMode then
+                                moMode = ns.MacroManager.NormalizeMouseoverMode(rawMo)
+                            elseif rawMo == "help" or rawMo == "harm" or rawMo == "any" or rawMo == "dead" then
+                                moMode = rawMo
+                            end
+                        end
                         current = {
                             spellName = spellName,
                             chance = ns.Engine.ClampChance(tonumber(fields[3])),
@@ -215,6 +233,7 @@ function Serializer.ImportString(str)
                             fallbackToSay = (fields[8] == "1"),
                             castLine = Serializer.SanitizeImportedCastLine(UnescapeField(fields[9] or "")),
                             macroName = UnescapeField(fields[10] or ""),
+                            mouseover = moMode,
                             phrases = {},
                         }
                         spells[#spells + 1] = current

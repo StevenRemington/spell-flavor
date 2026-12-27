@@ -376,3 +376,48 @@ T.test("EvaluateTrigger does not consume cooldown or shuffle bag when sendFn fai
     T.assert_eq(cooldowns.arcane, 101)
     T.assert_eq(#bags.arcane.remaining, 1)
 end)
+
+T.test("ExpandTokens supports %m and resolves %t to mouseover target on mouseover spells", function()
+    local units = { target = "Ragnaros", mouseover = "Tankbro", player = "Alaria" }
+    local mockUnit = function(u) return units[u] end
+
+    -- Non-mouseover spell: %t uses target, %m still resolves mouseover explicitly
+    local normalEntry = {
+        spellName = "Flash Heal",
+        macro = { castLine = "/cast Flash Heal", mouseover = false },
+    }
+    T.assert_eq(Engine.ExpandTokens("Healing %t (hover %m)", normalEntry, mockUnit), "Healing Ragnaros (hover Tankbro)")
+
+    -- Mouseover-enabled spell: %t prefers mouseover and falls back to target when mouseover is nil
+    local moEntry = {
+        spellName = "Flash Heal",
+        macro = { castLine = "/cast Flash Heal", mouseover = "help" },
+    }
+    T.assert_eq(Engine.ExpandTokens("Stand firm, %t!", moEntry, mockUnit), "Stand firm, Tankbro!")
+
+    units.mouseover = nil
+    T.assert_eq(Engine.ExpandTokens("Stand firm, %t!", moEntry, mockUnit), "Stand firm, Ragnaros!")
+
+    -- Manual @mouseover in castLine also makes %t mouseover-aware
+    units.mouseover = "Healerbro"
+    local manualMoEntry = {
+        spellName = "Resurrection",
+        macro = { castLine = "/cast [@mouseover,help,dead][] Resurrection", mouseover = false },
+    }
+    local capturedMode = nil
+    local modeUnit = function(u, mode)
+        if u == "mouseover" then
+            capturedMode = mode
+        end
+        return units[u]
+    end
+    T.assert_eq(Engine.ExpandTokens("Rise, %t!", manualMoEntry, modeUnit), "Rise, Healerbro!")
+    T.assert_eq(capturedMode, "dead")
+
+    -- CreateSpellEntry respects defaults.mouseover and avoids 'mouseover' reserved slash key
+    local key = Engine.GenerateUniqueKey("Mouseover", {})
+    T.assert_eq(key, "mouseover_spell")
+
+    local created = Engine.CreateSpellEntry({ spellName = "Flash Heal" }, {}, { mouseover = true })
+    T.assert_true(created.macro.mouseover ~= false)
+end)

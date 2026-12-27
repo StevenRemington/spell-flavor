@@ -5,7 +5,7 @@ local UI = {}
 ns.UI = UI
 
 local FRAME_WIDTH = 740
-local FRAME_HEIGHT = 635
+local FRAME_HEIGHT = 664
 local LEFT_WIDTH = 224
 local SPELL_ROW_HEIGHT = 34
 local PHRASE_ROW_HEIGHT = 28
@@ -308,7 +308,7 @@ end
 -- ============================================================================
 function UI:OpenSettingsModal()
     if not self.settingsModal then
-        local f = CreateModalFrame("SpellFlavorSettingsFrame", 340, 285, "Quiet Zones & Options")
+        local f = CreateModalFrame("SpellFlavorSettingsFrame", 340, 366, "Quiet Zones & Options")
 
         local sub = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         sub:SetPoint("TOPLEFT", 16, -40)
@@ -360,6 +360,62 @@ function UI:OpenSettingsModal()
         end)
         f.minimapCb = minimapCb
 
+        local divider2 = f:CreateTexture(nil, "ARTWORK")
+        divider2:SetHeight(1)
+        divider2:SetPoint("TOPLEFT", 16, y - 46)
+        divider2:SetPoint("TOPRIGHT", -16, y - 46)
+        divider2:SetColorTexture(0.35, 0.35, 0.4, 0.7)
+
+        local defaultMoCb = CreateCheckboxWithLabel(
+            f,
+            "Default Mouseover Cast (new spells)",
+            "Default Mouseover Cast",
+            "Automatically enable Mouseover Cast (with auto-detected Help/Harm/Any targeting) whenever you add a new spell."
+        )
+        defaultMoCb:SetPoint("TOPLEFT", 18, y - 56)
+        defaultMoCb:SetScript("OnClick", function(selfCb)
+            if ns.db and ns.db.defaults then
+                ns.db.defaults.mouseover = selfCb:GetChecked() and true or false
+            end
+        end)
+        f.defaultMoCb = defaultMoCb
+
+        local enableAllMoBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        enableAllMoBtn:SetSize(146, 22)
+        enableAllMoBtn:SetPoint("TOPLEFT", 18, y - 88)
+        enableAllMoBtn:SetText("Mouseover: All On")
+        enableAllMoBtn:SetScript("OnClick", function()
+            self:FlushFocusedEditBox()
+            local changed, total = ns:SetAllSpellsMouseover(true)
+            self:RefreshAll()
+            self:SetStatusMessage(
+                string.format("Enabled Mouseover Cast on %d of %d spells. Click 'Sync All Macros' to apply.", changed, total),
+                0.35, 1.0, 0.45
+            )
+        end)
+        AttachTooltip(enableAllMoBtn, "Enable Mouseover on All Spells", "Turns on Mouseover Cast (auto-detecting Help, Harm, or Any) for all configured spells on this character.")
+
+        local disableAllMoBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        disableAllMoBtn:SetSize(146, 22)
+        disableAllMoBtn:SetPoint("LEFT", enableAllMoBtn, "RIGHT", 12, 0)
+        disableAllMoBtn:SetText("Mouseover: All Off")
+        disableAllMoBtn:SetScript("OnClick", function()
+            self:FlushFocusedEditBox()
+            local changed, total = ns:SetAllSpellsMouseover(false)
+            self:RefreshAll()
+            self:SetStatusMessage(
+                string.format("Disabled Mouseover Cast on %d of %d spells. Click 'Sync All Macros' to apply.", changed, total),
+                1.0, 0.85, 0.35
+            )
+        end)
+        AttachTooltip(disableAllMoBtn, "Disable Mouseover on All Spells", "Turns off the Mouseover Cast toggle on all configured spells on this character.")
+
+        local moNote = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        moNote:SetPoint("TOPLEFT", 18, y - 116)
+        moNote:SetPoint("TOPRIGHT", -18, y - 116)
+        moNote:SetJustifyH("LEFT")
+        moNote:SetText("Tip: For Resurrection spells, select 'Dead' mode in the editor.")
+
         self.settingsModal = f
     end
 
@@ -370,6 +426,8 @@ function UI:OpenSettingsModal()
     end
     local showMinimap = not (ns.db and ns.db.minimap and ns.db.minimap.show == false)
     f.minimapCb:SetChecked(showMinimap)
+    local defaultMo = (ns.db and ns.db.defaults and ns.db.defaults.mouseover) and true or false
+    f.defaultMoCb:SetChecked(defaultMo)
 
     f:ClearAllPoints()
     f:SetPoint("CENTER", self.frame, "CENTER", 0, 0)
@@ -394,7 +452,7 @@ function UI:OpenBulkModal()
         info:SetPoint("TOPLEFT", 16, -40)
         info:SetPoint("TOPRIGHT", -16, -40)
         info:SetJustifyH("LEFT")
-        info:SetText("Paste or type multiple phrases below — one phrase per line (max 255 bytes each). Tokens supported: %t, %f, %s, %p.")
+        info:SetText("Paste or type multiple phrases below — one phrase per line (max 255 bytes each). Tokens supported: %t, %m, %f, %s, %p.")
 
         local boxFrame = CreateFrame("Frame", nil, f, ns.Compat.GetBackdropTemplate())
         boxFrame:SetPoint("TOPLEFT", 14, -74)
@@ -1228,7 +1286,7 @@ function UI:BuildEditorWidgets(editor)
 
     local tokenHint = editor:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     tokenHint:SetPoint("TOPLEFT", phrasesHeader, "BOTTOMLEFT", 0, -2)
-    tokenHint:SetText("Tokens: %t target   %f focus   %s spell   %p player")
+    tokenHint:SetText("Tokens: %t target/mouseover   %m mouseover   %f focus   %s spell   %p player")
 
     local phrasesBox = CreateFrame("Frame", nil, editor, ns.Compat.GetBackdropTemplate())
     phrasesBox:SetPoint("TOPLEFT", settingsBox, "BOTTOMLEFT", 0, -42)
@@ -1379,9 +1437,60 @@ function UI:BuildEditorWidgets(editor)
     slotUsageText:SetPoint("LEFT", acctScopeBtn, "RIGHT", 10, 0)
     self.edSlotUsage = slotUsageText
 
+    -- Mouseover Cast Row
+    local mouseoverCb = CreateCheckboxWithLabel(
+        macroBox,
+        "Mouseover Cast",
+        "Mouseover Cast",
+        "Wraps your cast line with [@mouseover,...][] so casting over unit frames or characters targets your mouseover first and falls back to your normal target.\n\nAlso makes %t resolve to your mouseover target."
+    )
+    mouseoverCb:SetPoint("TOPLEFT", 8, -55)
+    mouseoverCb:SetScript("OnClick", function(cb)
+        self:FlushFocusedEditBox()
+        local entry = self:GetSelectedSpell()
+        if not entry then return end
+        if cb:GetChecked() then
+            entry.macro.mouseover = ns.MacroManager.DetectDefaultMouseoverMode(entry.spellName)
+        else
+            entry.macro.mouseover = false
+        end
+        self:RefreshMouseoverControls(entry.macro.mouseover)
+        self:RefreshMacroState()
+    end)
+    self.edMouseoverCb = mouseoverCb
+
+    local moTargetLabel = macroBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    moTargetLabel:SetPoint("LEFT", mouseoverCb.label, "RIGHT", 14, 0)
+    moTargetLabel:SetText("Target:")
+    self.edMouseoverModeLabel = moTargetLabel
+
+    self.edMouseoverModeBtns = {}
+    local prevMoBtn = nil
+    for i = 1, #ns.MacroManager.MOUSEOVER_MODES do
+        local mode = ns.MacroManager.MOUSEOVER_MODES[i]
+        local label = ns.MacroManager.MOUSEOVER_LABELS[mode] or mode
+        local tip = ns.MacroManager.MOUSEOVER_TOOLTIPS[mode]
+        local btn = CreateStyledToggleButton(macroBox, 44, 19, label)
+        if prevMoBtn then
+            btn:SetPoint("LEFT", prevMoBtn, "RIGHT", 3, 0)
+        else
+            btn:SetPoint("LEFT", moTargetLabel, "RIGHT", 6, 0)
+        end
+        btn:SetScript("OnClick", function()
+            local entry = self:GetSelectedSpell()
+            if not entry then return end
+            entry.macro.mouseover = mode
+            self:RefreshMouseoverControls(mode)
+            self:RefreshMacroState()
+        end)
+        AttachTooltip(btn, "Mouseover Mode: " .. label, tip)
+        self.edMouseoverModeBtns[mode] = btn
+        prevMoBtn = btn
+    end
+
     -- Cast Line Row
     local castLabel = macroBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    castLabel:SetPoint("TOPLEFT", 10, -58)
+    castLabel:SetPoint("TOPLEFT", 10, -84)
     castLabel:SetText("Cast:")
 
     local castBox = CreateFrame("EditBox", nil, macroBox, "InputBoxTemplate")
@@ -1432,7 +1541,7 @@ function UI:BuildEditorWidgets(editor)
 
     -- Live Macro Body Preview + Action Row
     local previewBox = CreateFrame("Frame", nil, macroBox, ns.Compat.GetBackdropTemplate())
-    previewBox:SetPoint("TOPLEFT", 10, -82)
+    previewBox:SetPoint("TOPLEFT", 10, -108)
     previewBox:SetPoint("BOTTOMRIGHT", -168, 26)
     ApplyPanelBackdrop(previewBox)
 
@@ -1450,7 +1559,7 @@ function UI:BuildEditorWidgets(editor)
     -- Save / Update Macro Button
     local saveMacroBtn = CreateFrame("Button", nil, macroBox, "UIPanelButtonTemplate")
     saveMacroBtn:SetSize(112, 26)
-    saveMacroBtn:SetPoint("TOPRIGHT", -48, -86)
+    saveMacroBtn:SetPoint("TOPRIGHT", -48, -112)
     saveMacroBtn:SetText("Create Macro")
     saveMacroBtn:SetScript("OnClick", function()
         local entry = self:GetSelectedSpell()
@@ -1472,7 +1581,7 @@ function UI:BuildEditorWidgets(editor)
     -- Draggable Macro Icon Button
     local dragBtn = CreateFrame("Button", nil, macroBox, ns.Compat.GetBackdropTemplate())
     dragBtn:SetSize(34, 34)
-    dragBtn:SetPoint("TOPRIGHT", -10, -83)
+    dragBtn:SetPoint("TOPRIGHT", -10, -109)
     dragBtn:RegisterForDrag("LeftButton")
     if dragBtn.SetBackdrop then
         dragBtn:SetBackdrop({
@@ -1538,6 +1647,30 @@ function UI:BuildEditorWidgets(editor)
     statusMsg:SetJustifyH("LEFT")
     statusMsg:SetWordWrap(false)
     self.statusMessage = statusMsg
+end
+
+function UI:RefreshMouseoverControls(mode)
+    local normalized = ns.MacroManager.NormalizeMouseoverMode(mode)
+    if self.edMouseoverCb then
+        self.edMouseoverCb:SetChecked(normalized and true or false)
+    end
+    if self.edMouseoverModeLabel then
+        if normalized then
+            self.edMouseoverModeLabel:Show()
+        else
+            self.edMouseoverModeLabel:Hide()
+        end
+    end
+    if self.edMouseoverModeBtns then
+        for m, btn in pairs(self.edMouseoverModeBtns) do
+            if normalized then
+                btn:Show()
+                btn:SetSelected(m == normalized)
+            else
+                btn:Hide()
+            end
+        end
+    end
 end
 
 function UI:RefreshChannelButtons(activeChannel)
@@ -1942,6 +2075,7 @@ function UI:RefreshEditor()
     self.suppressSync = false
 
     self:RefreshChannelButtons(entry.channel)
+    self:RefreshMouseoverControls(entry.macro.mouseover)
     self:RefreshPhrases()
     self:RefreshHint()
     self:RefreshMacroState()

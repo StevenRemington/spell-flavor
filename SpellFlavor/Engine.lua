@@ -48,6 +48,7 @@ Engine.RESERVED_KEYS = {
     sync = true,
     export = true,
     import = true,
+    mouseover = true,
 }
 
 function Engine.Trim(str)
@@ -293,6 +294,33 @@ function Engine.IsMutedByContext(quietZones, context)
     return false, nil
 end
 
+local function InferMouseoverModeFromCastLine(castLine)
+    if type(castLine) ~= "string" then
+        return nil
+    end
+    local lower = castLine:lower()
+    if not (lower:find("@mouseover", 1, true) or lower:find("target=mouseover", 1, true)) then
+        return nil
+    end
+    for bracket in lower:gmatch("%[([^%]]+)%]") do
+        if bracket:find("@mouseover", 1, true) or bracket:find("target=mouseover", 1, true) then
+            local hasHelp = bracket:find("help", 1, true) ~= nil
+            local hasHarm = bracket:find("harm", 1, true) ~= nil
+            local hasNoDead = bracket:find("nodead", 1, true) ~= nil
+            local hasDead = (not hasNoDead) and (bracket:find("dead", 1, true) ~= nil)
+            if hasHelp and hasDead then
+                return "dead"
+            elseif hasHelp and not hasHarm then
+                return "help"
+            elseif hasHarm and not hasHelp then
+                return "harm"
+            end
+            return "any"
+        end
+    end
+    return "any"
+end
+
 function Engine.ExpandTokens(phrase, entry, unitNameFn)
     if type(phrase) ~= "string" then
         return ""
@@ -304,6 +332,13 @@ function Engine.ExpandTokens(phrase, entry, unitNameFn)
     local getUnit = unitNameFn or (ns.Compat and ns.Compat.GetUnitName) or function() return nil end
     local spellName = (entry and entry.spellName) or "a spell"
 
+    local moMode = entry and entry.macro and entry.macro.mouseover
+    if moMode == true then
+        moMode = "any"
+    elseif not moMode then
+        moMode = InferMouseoverModeFromCastLine(entry and entry.macro and entry.macro.castLine)
+    end
+
     local cache = {}
     local function Lookup(token)
         local lower = token:lower()
@@ -312,7 +347,21 @@ function Engine.ExpandTokens(phrase, entry, unitNameFn)
         end
         local value
         if lower == "t" then
-            value = getUnit("target") or "someone"
+            if moMode then
+                local moName
+                if unitNameFn then
+                    moName = unitNameFn("mouseover", moMode)
+                elseif ns.Compat and ns.Compat.GetMouseoverTargetName then
+                    moName = ns.Compat.GetMouseoverTargetName(moMode)
+                else
+                    moName = getUnit("mouseover")
+                end
+                value = moName or getUnit("target") or "someone"
+            else
+                value = getUnit("target") or "someone"
+            end
+        elseif lower == "m" then
+            value = getUnit("mouseover") or "someone"
         elseif lower == "f" then
             value = getUnit("focus") or "someone"
         elseif lower == "p" then
@@ -326,7 +375,7 @@ function Engine.ExpandTokens(phrase, entry, unitNameFn)
         return value
     end
 
-    local expanded = phrase:gsub("%%([tTfFsSpP])", Lookup)
+    local expanded = phrase:gsub("%%([tTfFsSpPmM])", Lookup)
     if #expanded > Engine.MAX_PHRASE_BYTES then
         expanded = Engine.TruncateUTF8(expanded, Engine.MAX_PHRASE_BYTES)
     end
@@ -395,6 +444,30 @@ function Engine.CreateSpellEntry(params, existingSpells, defaults)
         phrases = Engine.GetValidPhrases(params.phrases)
     end
 
+    local finalCastLine = (params and params.castLine and Engine.Trim(params.castLine) ~= "" and Engine.Trim(params.castLine)) or castLine
+
+    local mouseover = false
+    local rawMouseover = params and params.mouseover
+    if rawMouseover == true then
+        if ns.MacroManager and ns.MacroManager.DetectDefaultMouseoverMode then
+            mouseover = ns.MacroManager.DetectDefaultMouseoverMode(spellName)
+        else
+            mouseover = "any"
+        end
+    elseif rawMouseover ~= nil then
+        if ns.MacroManager and ns.MacroManager.NormalizeMouseoverMode then
+            mouseover = ns.MacroManager.NormalizeMouseoverMode(rawMouseover)
+        elseif type(rawMouseover) == "string" and rawMouseover ~= "" then
+            mouseover = rawMouseover:lower()
+        end
+    elseif defaults.mouseover and not InferMouseoverModeFromCastLine(finalCastLine) then
+        if ns.MacroManager and ns.MacroManager.DetectDefaultMouseoverMode then
+            mouseover = ns.MacroManager.DetectDefaultMouseoverMode(spellName)
+        else
+            mouseover = "any"
+        end
+    end
+
     return {
         key = key,
         spellName = spellName,
@@ -411,7 +484,8 @@ function Engine.CreateSpellEntry(params, existingSpells, defaults)
         macro = {
             name = macroName,
             perCharacter = perChar and true or false,
-            castLine = (params and params.castLine and Engine.Trim(params.castLine) ~= "" and Engine.Trim(params.castLine)) or castLine,
+            castLine = finalCastLine,
+            mouseover = mouseover,
         },
     }
 end
@@ -580,9 +654,12 @@ function Engine.EvaluateTrigger(entry, opts)
     end
 
     if not dryRun and entry.requireReady ~= false and readyFn then
+        local effectiveCastLine = (ns.MacroManager and ns.MacroManager.GetEffectiveCastLine and ns.MacroManager.GetEffectiveCastLine(entry))
+            or (entry.macro and entry.macro.castLine)
         local ready, readyReason = readyFn(entry.spellName or entry.spellID, {
             spellID = entry.spellID,
-            castLine = entry.macro and entry.macro.castLine,
+            castLine = effectiveCastLine,
+            mouseover = (entry.macro and entry.macro.mouseover) or false,
         })
         if not ready then
             return {

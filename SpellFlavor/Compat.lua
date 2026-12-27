@@ -159,7 +159,7 @@ function Compat.IsSpellReady(spellNameOrID, opts)
     end
 
     -- Check range against "target" only when castLine doesn't redirect to @mouseover/@focus/@player/etc.
-    if not CastLineHasNonTargetUnit(castLine) then
+    if not opts.mouseover and not CastLineHasNonTargetUnit(castLine) then
         if _G and _G.C_Spell and _G.C_Spell.IsSpellInRange then
             local ok, inRange = pcall(_G.C_Spell.IsSpellInRange, query, "target")
             if ok and not IsSecret(inRange) and (inRange == false or inRange == 0) then
@@ -214,6 +214,120 @@ function Compat.GetUnitName(unit)
         return name
     end
     return nil
+end
+
+-- Detects whether a spell is helpful ("help"), harmful ("harm"), or dual-use/unknown ("any")
+function Compat.GetSpellTargetKind(spellNameOrID)
+    if not spellNameOrID then
+        return "any"
+    end
+
+    local isHelpful = false
+    local isHarmful = false
+
+    if _G and _G.C_Spell and _G.C_Spell.IsSpellHelpful then
+        local ok, val = pcall(_G.C_Spell.IsSpellHelpful, spellNameOrID)
+        if ok and not IsSecret(val) and val then
+            isHelpful = true
+        end
+    elseif _G and _G.IsHelpfulSpell then
+        local ok, val = pcall(_G.IsHelpfulSpell, spellNameOrID)
+        if ok and val then
+            isHelpful = true
+        end
+    end
+
+    if _G and _G.C_Spell and _G.C_Spell.IsSpellHarmful then
+        local ok, val = pcall(_G.C_Spell.IsSpellHarmful, spellNameOrID)
+        if ok and not IsSecret(val) and val then
+            isHarmful = true
+        end
+    elseif _G and _G.IsHarmfulSpell then
+        local ok, val = pcall(_G.IsHarmfulSpell, spellNameOrID)
+        if ok and val then
+            isHarmful = true
+        end
+    end
+
+    if isHelpful and not isHarmful then
+        return "help"
+    elseif isHarmful and not isHelpful then
+        return "harm"
+    end
+    return "any"
+end
+
+-- Resolves "mouseover" unit name only when the unit satisfies the macro conditional mode
+function Compat.GetMouseoverTargetName(mode)
+    if not _G then
+        return nil
+    end
+    if _G.UnitExists then
+        local ok, exists = pcall(_G.UnitExists, "mouseover")
+        if not ok or IsSecret(exists) or not exists then
+            return nil
+        end
+    end
+
+    local isDead = false
+    if _G.UnitIsDeadOrGhost then
+        local ok, dead = pcall(_G.UnitIsDeadOrGhost, "mouseover")
+        if ok and not IsSecret(dead) and dead then
+            isDead = true
+        end
+    elseif _G.UnitIsDead then
+        local ok, dead = pcall(_G.UnitIsDead, "mouseover")
+        if ok and not IsSecret(dead) and dead then
+            isDead = true
+        end
+    end
+
+    local function IsHelpfulUnit()
+        if _G.UnitCanAssist then
+            local ok, canAssist = pcall(_G.UnitCanAssist, "player", "mouseover")
+            if ok and not IsSecret(canAssist) then
+                return canAssist and true or false
+            end
+        end
+        if _G.UnitIsFriend then
+            local ok, isFriend = pcall(_G.UnitIsFriend, "player", "mouseover")
+            if ok and not IsSecret(isFriend) then
+                return isFriend and true or false
+            end
+        end
+        return true
+    end
+
+    local function IsHarmfulUnit()
+        if _G.UnitCanAttack then
+            local ok, canAttack = pcall(_G.UnitCanAttack, "player", "mouseover")
+            if ok and not IsSecret(canAttack) then
+                return canAttack and true or false
+            end
+        end
+        return true
+    end
+
+    if mode == "dead" then
+        if not isDead or not IsHelpfulUnit() then
+            return nil
+        end
+    elseif mode == "help" then
+        if isDead or not IsHelpfulUnit() then
+            return nil
+        end
+    elseif mode == "harm" then
+        if isDead or not IsHarmfulUnit() then
+            return nil
+        end
+    else
+        -- "any" or unspecified: living unit
+        if isDead then
+            return nil
+        end
+    end
+
+    return Compat.GetUnitName("mouseover")
 end
 
 function Compat.GetPlayerContext()

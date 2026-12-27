@@ -252,3 +252,66 @@ T.test("SaveMacro, DeleteLinkedMacro, and SyncAllMacros protect unrelated macros
     T.assert_eq(#summary.failed, 1)
     T.assert_true(summary.failed[1].reason:find("Duplicate") ~= nil)
 end)
+
+T.test("ApplyMouseoverToCastLine and BuildMacroBody wrap simple, sequence, and conditional macros cleanly", function()
+    -- Simple /cast across all 4 modes
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/cast Flash Heal", "help"),
+        "/cast [@mouseover,help,nodead][] Flash Heal"
+    )
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/cast Mind Blast", "harm"),
+        "/cast [@mouseover,harm,nodead][] Mind Blast"
+    )
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/cast Penance", "any"),
+        "/cast [@mouseover,exists,nodead][] Penance"
+    )
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/cast Resurrection", "dead"),
+        "/cast [@mouseover,help,dead][] Resurrection"
+    )
+
+    -- Disabled mode returns line untouched
+    T.assert_eq(MacroManager.ApplyMouseoverToCastLine("/cast Flash Heal", false), "/cast Flash Heal")
+
+    -- Idempotent: existing @mouseover / target=mouseover is never double-wrapped
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/cast [@mouseover,help,dead][] Resurrection", "help"),
+        "/cast [@mouseover,help,dead][] Resurrection"
+    )
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/cast [target=mouseover,harm] Mind Blast", "harm"),
+        "/cast [target=mouseover,harm] Mind Blast"
+    )
+
+    -- /castsequence with reset= and /use
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/castsequence reset=combat Shadow Word: Pain, Mind Flay", "harm"),
+        "/castsequence [@mouseover,harm,nodead][] reset=combat Shadow Word: Pain, Mind Flay"
+    )
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/use Heavy Runecloth Bandage", "help"),
+        "/use [@mouseover,help,nodead][] Heavy Runecloth Bandage"
+    )
+
+    -- Multi-clause and modifier macros preserve modifiers and explicit @focus targets
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/cast [mod:shift] Greater Heal; Flash Heal", "help"),
+        "/cast [@mouseover,help,nodead,mod:shift][mod:shift] Greater Heal; [@mouseover,help,nodead][] Flash Heal"
+    )
+    T.assert_eq(
+        MacroManager.ApplyMouseoverToCastLine("/cast [@focus,harm,nodead] Silence; Silence", "harm"),
+        "/cast [@focus,harm,nodead] Silence; [@mouseover,harm,nodead][] Silence"
+    )
+
+    -- BuildMacroBody applies entry.macro.mouseover automatically
+    local entry = {
+        key = "flash_heal",
+        spellName = "Flash Heal",
+        macro = { name = "SF: Flash Heal", perCharacter = true, castLine = "/cast Flash Heal", mouseover = "help" },
+    }
+    local body, _, valid = MacroManager.BuildMacroBody(entry)
+    T.assert_true(valid)
+    T.assert_eq(body, "#showtooltip\n/sf flash_heal\n/cast [@mouseover,help,nodead][] Flash Heal")
+end)

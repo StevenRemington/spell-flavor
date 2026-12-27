@@ -194,3 +194,41 @@ T.test("Core presets, ImportSpells merge/add, and global mute work end-to-end", 
     T.assert_eq(SpellFlavorCharDB.spells["corrupt_entry"], nil)
     T.assert_true(#ns:GetSortedSpells() >= 2)
 end)
+
+T.test("Serializer roundtrips mouseover modes and Core SetAllSpellsMouseover toggles all spells", function()
+    SpellFlavorDB = nil
+    SpellFlavorCharDB = nil
+    ns:InitDB()
+
+    local fh = ns:AddSpell({ spellName = "Flash Heal", mouseover = "help", phrases = { "Stand firm, %t!" } })
+    local rez = ns:AddSpell({ spellName = "Resurrection", mouseover = "dead", phrases = { "Rise, %t!" } })
+    local mb = ns:AddSpell({ spellName = "Mind Blast", mouseover = false, phrases = { "Shatter!" } })
+
+    local exported = Serializer.ExportProfile({ fh, rez, mb })
+    local ok, imported = Serializer.ImportString(exported)
+    T.assert_true(ok)
+    T.assert_eq(#imported, 3)
+    T.assert_eq(imported[1].mouseover, "help")
+    T.assert_eq(imported[2].mouseover, "dead")
+    T.assert_eq(imported[3].mouseover, false)
+
+    -- Legacy 10-field SF1 string (without mouseover field) imports cleanly with mouseover = false
+    local legacyRaw = "V1\nS|Smite|25|SAY|10|1|1|0|/cast Smite|SF: Smite\nP|Burn!"
+    local okLegacy, legacy = Serializer.ImportString("SF1:" .. Serializer.Base64Encode(legacyRaw))
+    T.assert_true(okLegacy)
+    T.assert_eq(legacy[1].mouseover, false)
+
+    -- SetAllSpellsMouseover(true) enables mouseover on remaining spells while preserving existing 'dead'
+    local changedOn, totalOn = ns:SetAllSpellsMouseover(true)
+    T.assert_eq(totalOn, 3)
+    T.assert_eq(changedOn, 1)
+    T.assert_eq(rez.macro.mouseover, "dead")
+    T.assert_true(mb.macro.mouseover ~= false)
+
+    -- SetAllSpellsMouseover(false) disables all
+    local changedOff = ns:SetAllSpellsMouseover(false)
+    T.assert_eq(changedOff, 3)
+    T.assert_eq(fh.macro.mouseover, false)
+    T.assert_eq(rez.macro.mouseover, false)
+    T.assert_eq(mb.macro.mouseover, false)
+end)

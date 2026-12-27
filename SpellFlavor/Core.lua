@@ -16,6 +16,7 @@ local DEFAULT_DB = {
         perCharacterMacro = true,
         requireReady = true,
         noRepeat = true,
+        mouseover = false,
     },
     quietZones = {
         raid = false,
@@ -104,6 +105,7 @@ function ns:InitDB()
                     name = ns.MacroManager.DefaultMacroName(entry.spellName),
                     perCharacter = SpellFlavorDB.defaults.perCharacterMacro,
                     castLine = ns.MacroManager.DefaultCastLine(entry.spellName),
+                    mouseover = false,
                 }
             else
                 entry.macro.name = ns.MacroManager.SanitizeMacroName(entry.macro.name, entry.spellName)
@@ -113,6 +115,7 @@ function ns:InitDB()
                 if type(entry.macro.castLine) ~= "string" or ns.Engine.Trim(entry.macro.castLine) == "" then
                     entry.macro.castLine = ns.MacroManager.DefaultCastLine(entry.spellName)
                 end
+                entry.macro.mouseover = ns.MacroManager.NormalizeMouseoverMode(entry.macro.mouseover)
             end
         end
     end
@@ -316,6 +319,9 @@ function ns:ImportSpells(payloads, replaceMatching)
             if p.castLine and ns.Engine.Trim(p.castLine) ~= "" then
                 existing.macro.castLine = ns.Engine.Trim(p.castLine)
             end
+            if p.mouseover ~= nil then
+                existing.macro.mouseover = ns.MacroManager.NormalizeMouseoverMode(p.mouseover)
+            end
             ns.Engine.ResetShuffleBag(existing.key)
             updated = updated + 1
             firstKey = firstKey or existing.key
@@ -337,6 +343,31 @@ end
 function ns:SyncAllMacros()
     local ok, summary = ns.MacroManager.SyncAllMacros(self:GetSortedSpells())
     return ok, summary
+end
+
+function ns:SetAllSpellsMouseover(enable)
+    if not self.charDB then
+        return 0, 0
+    end
+    local changed = 0
+    local total = 0
+    for _, entry in pairs(self.charDB.spells) do
+        if type(entry) == "table" and type(entry.macro) == "table" then
+            total = total + 1
+            if enable then
+                if not entry.macro.mouseover then
+                    entry.macro.mouseover = ns.MacroManager.DetectDefaultMouseoverMode(entry.spellName)
+                    changed = changed + 1
+                end
+            else
+                if entry.macro.mouseover then
+                    entry.macro.mouseover = false
+                    changed = changed + 1
+                end
+            end
+        end
+    end
+    return changed, total
 end
 
 function ns:TriggerSpell(key)
@@ -412,6 +443,7 @@ function ns:PrintHelp()
     self:Print("  /sf — Open or close the SpellFlavor window")
     self:Print("  /sf mute | unmute — Toggle or set global mute")
     self:Print("  /sf sync — Sync all configured spell macros")
+    self:Print("  /sf mouseover on | off — Enable or disable Mouseover Cast on all spells")
     self:Print("  /sf minimap — Show or hide the minimap button")
     self:Print("  /sf test <key> — Simulate a roll locally without sending public chat")
     self:Print("  /sf <key> — Trigger a configured spell's flavor phrase (used inside macros)")
@@ -465,6 +497,23 @@ function ns:HandleSlashCommand(msg)
             if self.UI and self.UI.RefreshMacroState then
                 self.UI:RefreshMacroState()
             end
+        end
+    elseif lowerCmd == "mouseover" then
+        local arg = ns.Engine.Trim(rest or ""):lower()
+        if arg == "on" or arg == "all" or arg == "enable" then
+            local changed, total = self:SetAllSpellsMouseover(true)
+            self:Print(string.format("Enabled Mouseover Cast on %d of %d spells. Run /sf sync or click 'Sync All Macros' to update WoW macros.", changed, total))
+            if self.UI and self.UI.RefreshAll then
+                self.UI:RefreshAll()
+            end
+        elseif arg == "off" or arg == "disable" then
+            local changed, total = self:SetAllSpellsMouseover(false)
+            self:Print(string.format("Disabled Mouseover Cast on %d of %d spells. Run /sf sync or click 'Sync All Macros' to update WoW macros.", changed, total))
+            if self.UI and self.UI.RefreshAll then
+                self.UI:RefreshAll()
+            end
+        else
+            self:Print("Usage: /sf mouseover on | off")
         end
     elseif lowerCmd == "test" then
         local key = ns.Engine.Trim(rest or "")

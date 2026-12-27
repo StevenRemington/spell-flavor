@@ -35,7 +35,8 @@ Use these tokens anywhere inside a phrase (case-insensitive):
 
 | Token | Replaced With | Fallback When Unavailable |
 | --- | --- | --- |
-| `%t` | Current target's name | `someone` |
+| `%t` | Current target's name *(or matching mouseover target on Mouseover Cast spells)* | `someone` |
+| `%m` | Current mouseover unit's name | `someone` |
 | `%f` | Current focus's name | `someone` |
 | `%s` | Configured spell's name | `a spell` |
 | `%p` | Your character's name | `I` |
@@ -86,7 +87,13 @@ SpellFlavor generates compact macros in this format:
 
 - **Name**: Up to 16 characters. SpellFlavor auto-generates unique names (preventing collisions like `Power Word: Shield` vs. `Power Word: Fortitude`) and refuses to overwrite or delete unrelated non-SpellFlavor macros (`Name Conflict`).
 - **Scope**: Choose **Character** (18 slots) or **Account** (120 slots), with live slot usage displayed beside the toggle.
-- **Cast**: Defaults to `/cast <Spell Name>`, editable for conditionals (e.g., `/cast [@mouseover,harm,nodead][] Polymorph`) or Classic spell ranks (e.g., `/cast Frostbolt(Rank 1)`).
+- **Mouseover Cast**: Check **`Mouseover Cast`** to automatically wrap your macro's cast line with `@mouseover` conditionals (falling back to your normal target with `[]`) — because WoW's built-in Mouseover Cast setting does not apply to macros. SpellFlavor auto-detects the spell's target type when enabled, and you can switch modes anytime:
+  - **Help**: `[@mouseover,help,nodead][]` — Living allies (heals, shields, buffs)
+  - **Harm**: `[@mouseover,harm,nodead][]` — Living enemies (damage, DoTs, interrupts)
+  - **Any**: `[@mouseover,exists,nodead][]` — Any living unit (Penance, Dispel Magic, Holy Shock)
+  - **Dead**: `[@mouseover,help,dead][]` — Dead allies (Resurrection, Rebirth, Redemption)
+  - You can also set **Default Mouseover Cast (new spells)** or bulk toggle all spells in **Quiet Zones & Options** (or via `/sf mouseover on` / `/sf mouseover off`).
+- **Cast**: Defaults to `/cast <Spell Name>`, editable for custom conditionals or Classic spell ranks (e.g., `/cast Frostbolt(Rank 1)`).
 - **Create / Update Macro**: Writes the macro in WoW (disabled during combat per Blizzard's combat lockdown rules).
 - **Drag to Action Bar**: Once created, drag (or click) the spell icon next to the save button directly onto your action bars.
 - **Sync All Macros**: Click **`Sync All Macros`** at the bottom of the left sidebar (or run `/sf sync`) to create/update all out-of-sync macros in one click.
@@ -115,6 +122,7 @@ Click **`Import/Export`** in the header to:
 | `/sf` or `/spellflavor` | Toggle the SpellFlavor window |
 | `/sf mute` / `/sf unmute` | Toggle or turn off global mute |
 | `/sf sync` | Sync all configured spell macros |
+| `/sf mouseover on \| off` | Enable (auto-detecting Help/Harm/Any) or disable Mouseover Cast on all spells |
 | `/sf minimap` | Show or hide the minimap button |
 | `/sf test <key>` | Simulate a probability roll locally in chat |
 | `/sf help` | Print slash command summary |

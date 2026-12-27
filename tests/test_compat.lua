@@ -108,3 +108,85 @@ T.test("IsSpellReady blocks paused-cooldown active buffs (enabled == 0 / isEnabl
         T.assert_eq(reason, "spell_cooldown")
     end)
 end)
+
+T.test("IsSpellReady skips target range check when opts.mouseover is enabled", function()
+    local rangeChecked = false
+    WithMockGlobals({
+        GetTime = function() return 100.0 end,
+        UnitCastingInfo = function() return nil end,
+        UnitChannelInfo = function() return nil end,
+        IsUsableSpell = function() return true, false end,
+        IsSpellInRange = function()
+            rangeChecked = true
+            return 0
+        end,
+        GetSpellCooldown = function() return 0, 0, 1 end,
+    }, function()
+        local ready = Compat.IsSpellReady("Flash Heal", { castLine = "/cast Flash Heal", mouseover = "help" })
+        T.assert_true(ready)
+        T.assert_false(rangeChecked)
+    end)
+end)
+
+T.test("GetSpellTargetKind detects help, harm, and dual-use spells across Classic and Retail APIs", function()
+    -- Classic API (IsHelpfulSpell / IsHarmfulSpell)
+    WithMockGlobals({
+        C_Spell = nil,
+        IsHelpfulSpell = function(name) return name == "Flash Heal" or name == "Penance" end,
+        IsHarmfulSpell = function(name) return name == "Mind Blast" or name == "Penance" end,
+    }, function()
+        T.assert_eq(Compat.GetSpellTargetKind("Flash Heal"), "help")
+        T.assert_eq(Compat.GetSpellTargetKind("Mind Blast"), "harm")
+        T.assert_eq(Compat.GetSpellTargetKind("Penance"), "any")
+        T.assert_eq(Compat.GetSpellTargetKind("Unknown Spell"), "any")
+    end)
+
+    -- Retail API (C_Spell.IsSpellHelpful / IsSpellHarmful)
+    WithMockGlobals({
+        C_Spell = {
+            IsSpellHelpful = function(name) return name == "Power Word: Shield" or name == "Dispel Magic" end,
+            IsSpellHarmful = function(name) return name == "Shadow Word: Pain" or name == "Dispel Magic" end,
+        },
+    }, function()
+        T.assert_eq(Compat.GetSpellTargetKind("Power Word: Shield"), "help")
+        T.assert_eq(Compat.GetSpellTargetKind("Shadow Word: Pain"), "harm")
+        T.assert_eq(Compat.GetSpellTargetKind("Dispel Magic"), "any")
+    end)
+end)
+
+T.test("GetMouseoverTargetName filters mouseover units according to help/harm/dead/any modes", function()
+    local unitState = { exists = true, name = "Tankbro", friendly = true, attackable = false, dead = false }
+    WithMockGlobals({
+        UnitExists = function(u) return u == "mouseover" and unitState.exists end,
+        UnitName = function(u) return u == "mouseover" and unitState.name or nil end,
+        UnitCanAssist = function(_, u) return u == "mouseover" and unitState.friendly end,
+        UnitCanAttack = function(_, u) return u == "mouseover" and unitState.attackable end,
+        UnitIsDeadOrGhost = function(u) return u == "mouseover" and unitState.dead end,
+    }, function()
+        -- Living friendly ally
+        T.assert_eq(Compat.GetMouseoverTargetName("help"), "Tankbro")
+        T.assert_eq(Compat.GetMouseoverTargetName("any"), "Tankbro")
+        T.assert_eq(Compat.GetMouseoverTargetName("harm"), nil)
+        T.assert_eq(Compat.GetMouseoverTargetName("dead"), nil)
+
+        -- Dead friendly ally (Resurrection)
+        unitState.dead = true
+        T.assert_eq(Compat.GetMouseoverTargetName("dead"), "Tankbro")
+        T.assert_eq(Compat.GetMouseoverTargetName("help"), nil)
+        T.assert_eq(Compat.GetMouseoverTargetName("any"), nil)
+
+        -- Living enemy
+        unitState.name = "Ragnaros"
+        unitState.friendly = false
+        unitState.attackable = true
+        unitState.dead = false
+        T.assert_eq(Compat.GetMouseoverTargetName("harm"), "Ragnaros")
+        T.assert_eq(Compat.GetMouseoverTargetName("any"), "Ragnaros")
+        T.assert_eq(Compat.GetMouseoverTargetName("help"), nil)
+        T.assert_eq(Compat.GetMouseoverTargetName("dead"), nil)
+
+        -- No mouseover unit
+        unitState.exists = false
+        T.assert_eq(Compat.GetMouseoverTargetName("any"), nil)
+    end)
+end)

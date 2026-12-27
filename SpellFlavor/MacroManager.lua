@@ -29,6 +29,140 @@ local function Truncate(str, maxBytes)
     return str:sub(1, maxBytes)
 end
 
+MacroManager.MOUSEOVER_MODES = { "help", "harm", "any", "dead" }
+
+MacroManager.MOUSEOVER_LABELS = {
+    help = "Help",
+    harm = "Harm",
+    any = "Any",
+    dead = "Dead",
+}
+
+MacroManager.MOUSEOVER_CONDITIONS = {
+    help = "@mouseover,help,nodead",
+    harm = "@mouseover,harm,nodead",
+    any = "@mouseover,exists,nodead",
+    dead = "@mouseover,help,dead",
+}
+
+MacroManager.MOUSEOVER_TOOLTIPS = {
+    help = "[@mouseover,help,nodead][] — Living allies (heals, shields, buffs).",
+    harm = "[@mouseover,harm,nodead][] — Living enemies (damage, DoTs, interrupts).",
+    any = "[@mouseover,exists,nodead][] — Any living unit (Penance, Dispel, Holy Shock).",
+    dead = "[@mouseover,help,dead][] — Dead allies (Resurrection, Rebirth, Redemption).",
+}
+
+function MacroManager.NormalizeMouseoverMode(mode)
+    if mode == false or mode == nil then
+        return false
+    end
+    if mode == true then
+        return "any"
+    end
+    if type(mode) == "string" then
+        local lower = Trim(mode):lower()
+        if MacroManager.MOUSEOVER_CONDITIONS[lower] then
+            return lower
+        end
+    end
+    return false
+end
+
+function MacroManager.DetectDefaultMouseoverMode(spellNameOrID, api)
+    api = GetAPI(api)
+    if api and api.GetSpellTargetKind then
+        local kind = api.GetSpellTargetKind(spellNameOrID)
+        return MacroManager.NormalizeMouseoverMode(kind) or "any"
+    end
+    return "any"
+end
+
+local function ApplyMouseoverToClause(clause, cond)
+    local trimmed = Trim(clause)
+    if trimmed == "" then
+        return ""
+    end
+
+    if trimmed:sub(1, 1) ~= "[" then
+        return "[" .. cond .. "][] " .. trimmed
+    end
+
+    local out = {}
+    local pos = 1
+    local len = #trimmed
+    local sawBracket = false
+
+    while pos <= len and trimmed:sub(pos, pos) == "[" do
+        local closePos = trimmed:find("]", pos + 1, true)
+        if not closePos then
+            -- Malformed unclosed bracket; return clause unmodified
+            return trimmed
+        end
+        sawBracket = true
+        local inner = Trim(trimmed:sub(pos + 1, closePos - 1))
+        local lowerInner = inner:lower()
+        if lowerInner:find("@", 1, true) or lowerInner:find("target=", 1, true) then
+            out[#out + 1] = "[" .. inner .. "]"
+        elseif inner == "" then
+            out[#out + 1] = "[" .. cond .. "][]"
+        else
+            out[#out + 1] = "[" .. cond .. "," .. inner .. "][" .. inner .. "]"
+        end
+        pos = closePos + 1
+    end
+
+    if not sawBracket then
+        return "[" .. cond .. "][] " .. trimmed
+    end
+
+    return table.concat(out) .. trimmed:sub(pos)
+end
+
+function MacroManager.ApplyMouseoverToCastLine(castLine, mouseoverMode)
+    local cleaned = Trim((type(castLine) == "string" and castLine or ""):gsub("[\r\n]+", " "))
+    local mode = MacroManager.NormalizeMouseoverMode(mouseoverMode)
+    if not mode or cleaned == "" then
+        return cleaned
+    end
+
+    local lowerLine = cleaned:lower()
+    if lowerLine:find("@mouseover", 1, true) or lowerLine:find("target=mouseover", 1, true) then
+        return cleaned
+    end
+
+    local cmd, space, rest = cleaned:match("^(%S+)(%s+)(.+)$")
+    if not cmd then
+        return cleaned
+    end
+    local lowerCmd = cmd:lower()
+    if lowerCmd ~= "/cast" and lowerCmd ~= "/use" and lowerCmd ~= "/castsequence" then
+        return cleaned
+    end
+
+    local cond = MacroManager.MOUSEOVER_CONDITIONS[mode]
+    local clauses = {}
+    for clause in (rest .. ";"):gmatch("([^;]*);") do
+        clauses[#clauses + 1] = ApplyMouseoverToClause(clause, cond)
+    end
+
+    return cmd .. space .. table.concat(clauses, "; ")
+end
+
+function MacroManager.GetEffectiveCastLine(entry)
+    if type(entry) ~= "table" then
+        return ""
+    end
+    local rawCastLine = Trim(((entry.macro and entry.macro.castLine) or ""):gsub("[\r\n]+", " "))
+    if rawCastLine == "" then
+        rawCastLine = MacroManager.DefaultCastLine(entry.spellName or "")
+    end
+    local mode = entry.macro and entry.macro.mouseover
+    if mode then
+        return MacroManager.ApplyMouseoverToCastLine(rawCastLine, mode)
+    end
+    return rawCastLine
+end
+
 function MacroManager.SanitizeMacroName(name, fallbackSpellName)
     local cleaned = Trim((type(name) == "string" and name or ""):gsub("[\r\n]+", " "))
     if cleaned == "" then
@@ -108,10 +242,7 @@ function MacroManager.BuildMacroBody(entry)
         return "", 0, false, "Missing spell key."
     end
 
-    local castLine = Trim(((entry.macro and entry.macro.castLine) or ""):gsub("[\r\n]+", " "))
-    if castLine == "" then
-        castLine = MacroManager.DefaultCastLine(entry.spellName or "")
-    end
+    local castLine = MacroManager.GetEffectiveCastLine(entry)
 
     -- Place /sf before /cast so spell readiness checks evaluate prior to triggering GCD/cooldown
     local body = table.concat({
