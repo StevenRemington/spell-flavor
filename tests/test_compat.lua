@@ -155,11 +155,12 @@ T.test("GetSpellTargetKind detects help, harm, and dual-use spells across Classi
 end)
 
 T.test("GetMouseoverTargetName filters mouseover units according to help/harm/dead/any modes", function()
-    local unitState = { exists = true, name = "Tankbro", friendly = true, attackable = false, dead = false }
+    local unitState = { exists = true, name = "Tankbro", friendly = true, canAssist = true, attackable = false, dead = false }
     WithMockGlobals({
         UnitExists = function(u) return u == "mouseover" and unitState.exists end,
         UnitName = function(u) return u == "mouseover" and unitState.name or nil end,
-        UnitCanAssist = function(_, u) return u == "mouseover" and unitState.friendly end,
+        UnitIsFriend = function(_, u) return u == "mouseover" and unitState.friendly end,
+        UnitCanAssist = function(_, u) return u == "mouseover" and unitState.canAssist end,
         UnitCanAttack = function(_, u) return u == "mouseover" and unitState.attackable end,
         UnitIsDeadOrGhost = function(u) return u == "mouseover" and unitState.dead end,
     }, function()
@@ -169,15 +170,21 @@ T.test("GetMouseoverTargetName filters mouseover units according to help/harm/de
         T.assert_eq(Compat.GetMouseoverTargetName("harm"), nil)
         T.assert_eq(Compat.GetMouseoverTargetName("dead"), nil)
 
-        -- Dead friendly ally (Resurrection)
+        -- Dead friendly ally (Resurrection: WoW UnitCanAssist returns false on dead allies while UnitIsFriend is true)
         unitState.dead = true
+        unitState.canAssist = false
         T.assert_eq(Compat.GetMouseoverTargetName("dead"), "Tankbro")
         T.assert_eq(Compat.GetMouseoverTargetName("help"), nil)
         T.assert_eq(Compat.GetMouseoverTargetName("any"), nil)
 
+        -- Dead enemy must NOT match dead (Resurrection) mode
+        unitState.friendly = false
+        T.assert_eq(Compat.GetMouseoverTargetName("dead"), nil)
+
         -- Living enemy
         unitState.name = "Ragnaros"
         unitState.friendly = false
+        unitState.canAssist = false
         unitState.attackable = true
         unitState.dead = false
         T.assert_eq(Compat.GetMouseoverTargetName("harm"), "Ragnaros")
@@ -188,5 +195,37 @@ T.test("GetMouseoverTargetName filters mouseover units according to help/harm/de
         -- No mouseover unit
         unitState.exists = false
         T.assert_eq(Compat.GetMouseoverTargetName("any"), nil)
+    end)
+end)
+
+T.test("ExpandTokens uses Compat self-cast fallback for Help mouseover spells targeting an enemy", function()
+    local units = {
+        player = { exists = true, name = "Alaria", friendly = true, canAssist = true, attackable = false, dead = false },
+        target = { exists = true, name = "Ragnaros", friendly = false, canAssist = false, attackable = true, dead = false },
+        mouseover = { exists = false },
+    }
+    WithMockGlobals({
+        UnitExists = function(u) return units[u] and units[u].exists end,
+        UnitName = function(u) return units[u] and units[u].exists and units[u].name or nil end,
+        UnitIsFriend = function(_, u) return units[u] and units[u].friendly end,
+        UnitCanAssist = function(_, u) return units[u] and units[u].canAssist end,
+        UnitCanAttack = function(_, u) return units[u] and units[u].attackable end,
+        UnitIsDeadOrGhost = function(u) return units[u] and units[u].dead end,
+    }, function()
+        local shieldEntry = {
+            spellName = "Power Word: Shield",
+            macro = { castLine = "/cast Power Word: Shield", mouseover = "help" },
+        }
+        -- Targeting enemy boss with no mouseover -> Auto Self-Cast resolves %t to player name
+        T.assert_eq(ns.Engine.ExpandTokens("Shielding %t!", shieldEntry), "Shielding Alaria!")
+
+        -- Hovering living ally while targeting enemy boss -> resolves %t to ally
+        units.mouseover = { exists = true, name = "Tankbro", friendly = true, canAssist = true, attackable = false, dead = false }
+        T.assert_eq(ns.Engine.ExpandTokens("Shielding %t!", shieldEntry), "Shielding Tankbro!")
+
+        -- Targeting living ally with no mouseover -> resolves %t to ally
+        units.mouseover = { exists = false }
+        units.target = { exists = true, name = "Healerbro", friendly = true, canAssist = true, attackable = false, dead = false }
+        T.assert_eq(ns.Engine.ExpandTokens("Shielding %t!", shieldEntry), "Shielding Healerbro!")
     end)
 end)

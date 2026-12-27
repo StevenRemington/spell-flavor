@@ -349,16 +349,28 @@ function Engine.ExpandTokens(phrase, entry, unitNameFn)
         if lower == "t" then
             if moMode then
                 local moName
+                local targetName
                 if unitNameFn then
                     moName = unitNameFn("mouseover", moMode)
-                elseif ns.Compat and ns.Compat.GetMouseoverTargetName then
-                    moName = ns.Compat.GetMouseoverTargetName(moMode)
+                    targetName = unitNameFn("target", moMode)
+                elseif ns.Compat and ns.Compat.GetUnitNameForMode then
+                    moName = ns.Compat.GetUnitNameForMode("mouseover", moMode)
+                    if moMode == "help" then
+                        targetName = ns.Compat.GetUnitNameForMode("target", "help")
+                    else
+                        targetName = getUnit("target")
+                    end
                 else
                     moName = getUnit("mouseover")
+                    targetName = getUnit("target")
                 end
-                value = moName or getUnit("target") or "someone"
+                if moMode == "help" then
+                    value = moName or targetName or getUnit("player") or "someone"
+                else
+                    value = moName or targetName or "someone"
+                end
             else
-                value = getUnit("target") or "someone"
+                value = getUnit("target") or getUnit("mouseover") or "someone"
             end
         elseif lower == "m" then
             value = getUnit("mouseover") or "someone"

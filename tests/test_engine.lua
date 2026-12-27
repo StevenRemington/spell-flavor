@@ -381,14 +381,18 @@ T.test("ExpandTokens supports %m and resolves %t to mouseover target on mouseove
     local units = { target = "Ragnaros", mouseover = "Tankbro", player = "Alaria" }
     local mockUnit = function(u) return units[u] end
 
-    -- Non-mouseover spell: %t uses target, %m still resolves mouseover explicitly
+    -- Non-mouseover spell: %t prefers target and falls back to mouseover when target is nil
     local normalEntry = {
         spellName = "Flash Heal",
         macro = { castLine = "/cast Flash Heal", mouseover = false },
     }
     T.assert_eq(Engine.ExpandTokens("Healing %t (hover %m)", normalEntry, mockUnit), "Healing Ragnaros (hover Tankbro)")
 
-    -- Mouseover-enabled spell: %t prefers mouseover and falls back to target when mouseover is nil
+    units.target = nil
+    T.assert_eq(Engine.ExpandTokens("Healing %t", normalEntry, mockUnit), "Healing Tankbro")
+    units.target = "Ragnaros"
+
+    -- Mouseover-enabled spell: %t prefers mouseover, falls back to target, then player on Help self-cast
     local moEntry = {
         spellName = "Flash Heal",
         macro = { castLine = "/cast Flash Heal", mouseover = "help" },
@@ -397,6 +401,10 @@ T.test("ExpandTokens supports %m and resolves %t to mouseover target on mouseove
 
     units.mouseover = nil
     T.assert_eq(Engine.ExpandTokens("Stand firm, %t!", moEntry, mockUnit), "Stand firm, Ragnaros!")
+
+    units.target = nil
+    T.assert_eq(Engine.ExpandTokens("Stand firm, %t!", moEntry, mockUnit), "Stand firm, Alaria!")
+    units.target = "Ragnaros"
 
     -- Manual @mouseover in castLine also makes %t mouseover-aware
     units.mouseover = "Healerbro"

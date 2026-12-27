@@ -257,13 +257,13 @@ function Compat.GetSpellTargetKind(spellNameOrID)
     return "any"
 end
 
--- Resolves "mouseover" unit name only when the unit satisfies the macro conditional mode
-function Compat.GetMouseoverTargetName(mode)
-    if not _G then
+-- Resolves unit name only when the unit satisfies the macro conditional mode ("help", "harm", "dead", "any")
+function Compat.GetUnitNameForMode(unit, mode)
+    if not (_G and unit) then
         return nil
     end
     if _G.UnitExists then
-        local ok, exists = pcall(_G.UnitExists, "mouseover")
+        local ok, exists = pcall(_G.UnitExists, unit)
         if not ok or IsSecret(exists) or not exists then
             return nil
         end
@@ -271,36 +271,46 @@ function Compat.GetMouseoverTargetName(mode)
 
     local isDead = false
     if _G.UnitIsDeadOrGhost then
-        local ok, dead = pcall(_G.UnitIsDeadOrGhost, "mouseover")
+        local ok, dead = pcall(_G.UnitIsDeadOrGhost, unit)
         if ok and not IsSecret(dead) and dead then
             isDead = true
         end
     elseif _G.UnitIsDead then
-        local ok, dead = pcall(_G.UnitIsDead, "mouseover")
+        local ok, dead = pcall(_G.UnitIsDead, unit)
         if ok and not IsSecret(dead) and dead then
             isDead = true
         end
     end
 
-    local function IsHelpfulUnit()
-        if _G.UnitCanAssist then
-            local ok, canAssist = pcall(_G.UnitCanAssist, "player", "mouseover")
-            if ok and not IsSecret(canAssist) then
-                return canAssist and true or false
-            end
-        end
+    local function IsFriendlyUnit()
         if _G.UnitIsFriend then
-            local ok, isFriend = pcall(_G.UnitIsFriend, "player", "mouseover")
+            local ok, isFriend = pcall(_G.UnitIsFriend, "player", unit)
             if ok and not IsSecret(isFriend) then
                 return isFriend and true or false
+            end
+        end
+        if _G.UnitCanAssist then
+            local ok, canAssist = pcall(_G.UnitCanAssist, "player", unit)
+            if ok and not IsSecret(canAssist) then
+                return canAssist and true or false
             end
         end
         return true
     end
 
+    local function IsHelpfulUnit()
+        if _G.UnitCanAssist then
+            local ok, canAssist = pcall(_G.UnitCanAssist, "player", unit)
+            if ok and not IsSecret(canAssist) then
+                return canAssist and true or false
+            end
+        end
+        return IsFriendlyUnit()
+    end
+
     local function IsHarmfulUnit()
         if _G.UnitCanAttack then
-            local ok, canAttack = pcall(_G.UnitCanAttack, "player", "mouseover")
+            local ok, canAttack = pcall(_G.UnitCanAttack, "player", unit)
             if ok and not IsSecret(canAttack) then
                 return canAttack and true or false
             end
@@ -309,7 +319,8 @@ function Compat.GetMouseoverTargetName(mode)
     end
 
     if mode == "dead" then
-        if not isDead or not IsHelpfulUnit() then
+        -- Use UnitIsFriend rather than UnitCanAssist, since UnitCanAssist returns false on dead/ghost allies
+        if not isDead or not IsFriendlyUnit() then
             return nil
         end
     elseif mode == "help" then
@@ -327,7 +338,12 @@ function Compat.GetMouseoverTargetName(mode)
         end
     end
 
-    return Compat.GetUnitName("mouseover")
+    return Compat.GetUnitName(unit)
+end
+
+-- Resolves "mouseover" unit name only when the unit satisfies the macro conditional mode
+function Compat.GetMouseoverTargetName(mode)
+    return Compat.GetUnitNameForMode("mouseover", mode)
 end
 
 function Compat.GetPlayerContext()
