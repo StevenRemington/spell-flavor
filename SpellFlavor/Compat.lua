@@ -107,6 +107,39 @@ local function CastLineHasNonTargetUnit(castLine)
     return false
 end
 
+local function CheckSpellInRange(query, unit)
+    if _G and _G.C_Spell and _G.C_Spell.IsSpellInRange then
+        local ok, inRange = pcall(_G.C_Spell.IsSpellInRange, query, unit)
+        if ok and not IsSecret(inRange) and (inRange == false or inRange == 0) then
+            return false
+        end
+    elseif _G and _G.IsSpellInRange and type(query) == "string" then
+        local ok, inRange = pcall(_G.IsSpellInRange, query, unit)
+        if ok and not IsSecret(inRange) and (inRange == 0 or inRange == false) then
+            return false
+        end
+    end
+    return true
+end
+
+function Compat.SpellHasRange(spellNameOrID)
+    if not spellNameOrID then
+        return nil
+    end
+    if _G and _G.C_Spell and _G.C_Spell.SpellHasRange then
+        local ok, hasRange = pcall(_G.C_Spell.SpellHasRange, spellNameOrID)
+        if ok and not IsSecret(hasRange) and hasRange ~= nil then
+            return hasRange and true or false
+        end
+    elseif _G and _G.SpellHasRange then
+        local ok, hasRange = pcall(_G.SpellHasRange, spellNameOrID)
+        if ok and not IsSecret(hasRange) and hasRange ~= nil then
+            return hasRange and true or false
+        end
+    end
+    return nil
+end
+
 -- Returns: isReady (boolean), reason (string|nil)
 function Compat.IsSpellReady(spellNameOrID, opts)
     if not spellNameOrID then
@@ -158,17 +191,43 @@ function Compat.IsSpellReady(spellNameOrID, opts)
         end
     end
 
-    -- Check range against "target" only when castLine doesn't redirect to @mouseover/@focus/@player/etc.
-    if not opts.mouseover and not CastLineHasNonTargetUnit(castLine) then
-        if _G and _G.C_Spell and _G.C_Spell.IsSpellInRange then
-            local ok, inRange = pcall(_G.C_Spell.IsSpellInRange, query, "target")
-            if ok and not IsSecret(inRange) and (inRange == false or inRange == 0) then
+    -- Check unit validity & range against the actual unit the macro will cast on
+    local moMode = type(opts.mouseover) == "string" and opts.mouseover or nil
+    if moMode then
+        if Compat.GetUnitNameForMode("mouseover", moMode) then
+            if not CheckSpellInRange(query, "mouseover") then
                 return false, "out_of_range"
             end
-        elseif _G and _G.IsSpellInRange and type(query) == "string" then
-            local ok, inRange = pcall(_G.IsSpellInRange, query, "target")
-            if ok and (inRange == 0 or inRange == false) then
-                return false, "out_of_range"
+        elseif moMode == "harm" or moMode == "dead" then
+            if Compat.GetUnitNameForMode("target", moMode) then
+                if not CheckSpellInRange(query, "target") then
+                    return false, "out_of_range"
+                end
+            elseif Compat.SpellHasRange(query) == true then
+                return false, "no_target"
+            end
+        elseif moMode == "help" then
+            if Compat.GetUnitNameForMode("target", "help") then
+                if not CheckSpellInRange(query, "target") then
+                    return false, "out_of_range"
+                end
+            end
+            -- Otherwise Auto Self-Cast targets "player" (always in range)
+        else
+            -- "any": check target range if a living target exists
+            if Compat.GetUnitNameForMode("target", "any") then
+                if not CheckSpellInRange(query, "target") then
+                    return false, "out_of_range"
+                end
+            end
+        end
+    elseif not opts.mouseover and not CastLineHasNonTargetUnit(castLine) then
+        if not CheckSpellInRange(query, "target") then
+            return false, "out_of_range"
+        end
+        if Compat.SpellHasRange(query) == true and Compat.GetSpellTargetKind(query) == "harm" then
+            if _G and _G.UnitExists and not Compat.GetUnitNameForMode("target", "harm") then
+                return false, "no_target"
             end
         end
     end
@@ -210,7 +269,7 @@ function Compat.GetUnitName(unit)
         return nil
     end
     local ok, name = pcall(_G.UnitName, unit)
-    if ok and type(name) == "string" and name ~= "" and not IsSecret(name) then
+    if ok and not IsSecret(name) and type(name) == "string" and name ~= "" then
         return name
     end
     return nil

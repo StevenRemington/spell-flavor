@@ -229,3 +229,74 @@ T.test("ExpandTokens uses Compat self-cast fallback for Help mouseover spells ta
         T.assert_eq(ns.Engine.ExpandTokens("Shielding %t!", shieldEntry), "Shielding Healerbro!")
     end)
 end)
+
+T.test("IsSpellReady blocks targeted Harm spells with no/dead target and preserves AoE spells", function()
+    local units = {
+        target = { exists = false },
+        mouseover = { exists = false },
+    }
+    local rangeMap = { target = 1, mouseover = 1 }
+    WithMockGlobals({
+        GetTime = function() return 100.0 end,
+        UnitCastingInfo = function() return nil end,
+        UnitChannelInfo = function() return nil end,
+        IsUsableSpell = function() return true, false end,
+        GetSpellCooldown = function() return 0, 0, 1 end,
+        SpellHasRange = function(spell) return spell == "Shadow Word: Death" end,
+        IsHarmfulSpell = function(spell) return spell == "Shadow Word: Death" or spell == "Psychic Scream" end,
+        IsHelpfulSpell = function() return false end,
+        IsSpellInRange = function(_, unit) return rangeMap[unit] end,
+        UnitExists = function(u) return units[u] and units[u].exists end,
+        UnitName = function(u) return units[u] and units[u].exists and units[u].name or nil end,
+        UnitIsFriend = function(_, u) return units[u] and units[u].friendly end,
+        UnitCanAssist = function(_, u) return units[u] and units[u].friendly end,
+        UnitCanAttack = function(_, u) return units[u] and units[u].attackable end,
+        UnitIsDeadOrGhost = function(u) return units[u] and units[u].dead end,
+    }, function()
+        -- Shadow Word: Death (Harm mouseover) with no target & no mouseover -> blocked as no_target
+        local r1, why1 = Compat.IsSpellReady("Shadow Word: Death", { castLine = "/cast Shadow Word: Death", mouseover = "harm" })
+        T.assert_false(r1)
+        T.assert_eq(why1, "no_target")
+
+        -- Non-mouseover Shadow Word: Death with no target -> also blocked as no_target
+        local r1b, why1b = Compat.IsSpellReady("Shadow Word: Death", { castLine = "/cast Shadow Word: Death" })
+        T.assert_false(r1b)
+        T.assert_eq(why1b, "no_target")
+
+        -- Dead enemy target -> blocked as no_target
+        units.target = { exists = true, name = "Defias", friendly = false, attackable = true, dead = true }
+        local r2, why2 = Compat.IsSpellReady("Shadow Word: Death", { castLine = "/cast Shadow Word: Death", mouseover = "harm" })
+        T.assert_false(r2)
+        T.assert_eq(why2, "no_target")
+
+        -- Living enemy mouseover out of range -> blocked as out_of_range
+        units.mouseover = { exists = true, name = "Kobold", friendly = false, attackable = true, dead = false }
+        rangeMap.mouseover = 0
+        local r3, why3 = Compat.IsSpellReady("Shadow Word: Death", { castLine = "/cast Shadow Word: Death", mouseover = "harm" })
+        T.assert_false(r3)
+        T.assert_eq(why3, "out_of_range")
+
+        -- Living enemy mouseover in range -> ready!
+        rangeMap.mouseover = 1
+        local r4 = Compat.IsSpellReady("Shadow Word: Death", { castLine = "/cast Shadow Word: Death", mouseover = "harm" })
+        T.assert_true(r4)
+
+        -- Point-blank AoE (Psychic Scream, SpellHasRange = false) with no target -> still ready!
+        units.target = { exists = false }
+        units.mouseover = { exists = false }
+        local rAoe = Compat.IsSpellReady("Psychic Scream", { castLine = "/cast Psychic Scream", mouseover = "harm" })
+        T.assert_true(rAoe)
+    end)
+end)
+
+T.test("GetUnitName checks issecretvalue before string comparison", function()
+    local secretSentinel = setmetatable({}, {
+        __eq = function() error("cannot compare secret value") end,
+    })
+    WithMockGlobals({
+        issecretvalue = function(v) return v == secretSentinel end,
+        UnitName = function() return secretSentinel end,
+    }, function()
+        T.assert_eq(Compat.GetUnitName("target"), nil)
+    end)
+end)
