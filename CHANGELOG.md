@@ -2,6 +2,21 @@
 
 All notable changes to **SpellFlavor** are documented in this file.
 
+## [2.1.0] - 2026-12-27
+
+### Added
+- **First-class Mouseover Cast support** in Macro Authoring:
+  - Per-spell **Mouseover Cast** checkbox with automatic target-kind detection via WoW's spell API (locked in on toggle so Dual Spec swaps never flip modes).
+  - Four target modes selectable in one click: **Help** (`[@mouseover,help,nodead][]`), **Harm** (`[@mouseover,harm,nodead][]`), **Any** (`[@mouseover,exists,nodead][]`), and **Dead** (`[@mouseover,help,dead][]` for resurrection spells).
+  - Non-destructive wrapping for `/cast`, `/use`, `/castsequence`, and multi-clause `[mod:...]` macros (preserving existing `@mouseover` or `@focus` conditionals).
+- **Smart `%t` & new `%m` placeholder**:
+  - On mouseover-enabled spells, `%t` resolves to the mouseover unit when it satisfies the macro's target mode, falling back to your current target otherwise.
+  - `%m` explicitly resolves to your current mouseover unit's name.
+- **Global & bulk mouseover controls**:
+  - **Default Mouseover Cast (new spells)** checkbox and **Mouseover: All On / All Off** bulk buttons in **Quiet Zones & Options**.
+  - New `/sf mouseover on | off` slash command.
+- **Import/Export (`SF1:`) compatibility**: Preserves mouseover modes across exports/imports while remaining backwards-compatible with v2.0.0 strings.
+
 ## [2.0.0] - 2026-12-24
 
 ### Added
