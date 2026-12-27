@@ -162,18 +162,20 @@ function Engine.SanitizeChatText(text)
     local s = text:gsub("[\r\n]+", " ")
     -- Strip ASCII control characters (NUL..US, DEL)
     s = s:gsub("[%z\1-\31\127]", "")
-    -- Multi-pass strip of WoW UI escape codes (strip colors before unwrapping hyperlinks)
-    for _ = 1, 3 do
-        local prev = s
-        s = s:gsub("|[cC]%x%x%x%x%x%x%x%x", "")
-        s = s:gsub("|[cC][nN][^:]+:", "")
-        s = s:gsub("|[rR]", "")
-        s = s:gsub("|[Hh][^|]*|[Hh]([^|]*)|[Hh]", "%1")
-        s = s:gsub("|[TtAaKk][^|]*|[TtAaKk]", "")
-        s = s:gsub("|[nN]", " ")
-        s = s:gsub("|[cCrRhHtTaAkK]", "")
-        if s == prev then
-            break
+    -- Multi-pass strip of WoW UI escape codes (skip regex loop when no '|' is present)
+    if s:find("|", 1, true) then
+        for _ = 1, 3 do
+            local prev = s
+            s = s:gsub("|[cC]%x%x%x%x%x%x%x%x", "")
+            s = s:gsub("|[cC][nN][^:]+:", "")
+            s = s:gsub("|[rR]", "")
+            s = s:gsub("|[Hh][^|]*|[Hh]([^|]*)|[Hh]", "%1")
+            s = s:gsub("|[TtAaKk][^|]*|[TtAaKk]", "")
+            s = s:gsub("|[nN]", " ")
+            s = s:gsub("|[cCrRhHtTaAkK]", "")
+            if s == prev then
+                break
+            end
         end
     end
     return Engine.Trim(s)
@@ -294,7 +296,7 @@ function Engine.IsMutedByContext(quietZones, context)
     return false, nil
 end
 
-local function InferMouseoverModeFromCastLine(castLine)
+function Engine.InferMouseoverModeFromCastLine(castLine)
     if type(castLine) ~= "string" then
         return nil
     end
@@ -336,7 +338,7 @@ function Engine.ExpandTokens(phrase, entry, unitNameFn)
     if moMode == true then
         moMode = "any"
     elseif not moMode then
-        moMode = InferMouseoverModeFromCastLine(entry and entry.macro and entry.macro.castLine)
+        moMode = Engine.InferMouseoverModeFromCastLine(entry and entry.macro and entry.macro.castLine)
     end
 
     local cache = {}
@@ -355,16 +357,14 @@ function Engine.ExpandTokens(phrase, entry, unitNameFn)
                     targetName = unitNameFn("target", moMode)
                 elseif ns.Compat and ns.Compat.GetUnitNameForMode then
                     moName = ns.Compat.GetUnitNameForMode("mouseover", moMode)
-                    if moMode == "help" then
-                        targetName = ns.Compat.GetUnitNameForMode("target", "help")
-                    else
-                        targetName = getUnit("target")
-                    end
+                    targetName = ns.Compat.GetUnitNameForMode("target", moMode)
                 else
                     moName = getUnit("mouseover")
                     targetName = getUnit("target")
                 end
-                if moMode == "help" then
+                local allowSelfCast = (moMode == "help")
+                    or (moMode == "any" and ns.Compat and ns.Compat.IsSpellHelpful and ns.Compat.IsSpellHelpful(entry and (entry.spellName or entry.spellID)))
+                if allowSelfCast then
                     value = moName or targetName or getUnit("player") or "someone"
                 else
                     value = moName or targetName or "someone"
@@ -472,11 +472,14 @@ function Engine.CreateSpellEntry(params, existingSpells, defaults)
         elseif type(rawMouseover) == "string" and rawMouseover ~= "" then
             mouseover = rawMouseover:lower()
         end
-    elseif defaults.mouseover and not InferMouseoverModeFromCastLine(finalCastLine) then
-        if ns.MacroManager and ns.MacroManager.DetectDefaultMouseoverMode then
-            mouseover = ns.MacroManager.DetectDefaultMouseoverMode(spellName)
-        else
-            mouseover = "any"
+    elseif defaults.mouseover and not Engine.InferMouseoverModeFromCastLine(finalCastLine) then
+        local hasRange = ns.Compat and ns.Compat.SpellHasRange and ns.Compat.SpellHasRange(spellName)
+        if hasRange ~= false then
+            if ns.MacroManager and ns.MacroManager.DetectDefaultMouseoverMode then
+                mouseover = ns.MacroManager.DetectDefaultMouseoverMode(spellName)
+            else
+                mouseover = "any"
+            end
         end
     end
 
@@ -627,8 +630,7 @@ function Engine.EvaluateTrigger(entry, opts)
         end
     end
 
-    local validPhrases = Engine.GetValidPhrases(entry.phrases)
-    if #validPhrases == 0 then
+    if type(entry.phrases) ~= "table" or #entry.phrases == 0 then
         return { triggered = false, reason = "no_phrases" }
     end
 
@@ -668,10 +670,13 @@ function Engine.EvaluateTrigger(entry, opts)
     if not dryRun and entry.requireReady ~= false and readyFn then
         local effectiveCastLine = (ns.MacroManager and ns.MacroManager.GetEffectiveCastLine and ns.MacroManager.GetEffectiveCastLine(entry))
             or (entry.macro and entry.macro.castLine)
+        local effectiveMouseover = (entry.macro and entry.macro.mouseover)
+            or Engine.InferMouseoverModeFromCastLine(effectiveCastLine)
+            or false
         local ready, readyReason = readyFn(entry.spellName or entry.spellID, {
             spellID = entry.spellID,
             castLine = effectiveCastLine,
-            mouseover = (entry.macro and entry.macro.mouseover) or false,
+            mouseover = effectiveMouseover,
         })
         if not ready then
             return {
@@ -684,6 +689,11 @@ function Engine.EvaluateTrigger(entry, opts)
     local chance = Engine.ClampChance(entry.chance)
     if chance <= 0 then
         return { triggered = false, reason = "chance_zero", chance = 0 }
+    end
+
+    local validPhrases = Engine.GetValidPhrases(entry.phrases)
+    if #validPhrases == 0 then
+        return { triggered = false, reason = "no_phrases" }
     end
 
     local roll = 0

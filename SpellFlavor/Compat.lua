@@ -182,24 +182,29 @@ function Compat.IsSpellReady(spellNameOrID, opts)
     if _G and _G.C_Spell and _G.C_Spell.IsSpellUsable then
         local ok, usable, noMana = pcall(_G.C_Spell.IsSpellUsable, query)
         if ok and not IsSecret(usable) and usable == false then
-            return false, noMana and "no_resource" or "unusable"
+            local oom = (not IsSecret(noMana)) and noMana
+            return false, oom and "no_resource" or "unusable"
         end
     elseif _G and _G.IsUsableSpell then
         local ok, usable, noMana = pcall(_G.IsUsableSpell, query)
-        if ok and usable == false then
-            return false, noMana and "no_resource" or "unusable"
+        if ok and not IsSecret(usable) and usable == false then
+            local oom = (not IsSecret(noMana)) and noMana
+            return false, oom and "no_resource" or "unusable"
         end
     end
 
     -- Check unit validity & range against the actual unit the macro will cast on
     local moMode = type(opts.mouseover) == "string" and opts.mouseover or nil
+    if not moMode and ns.Engine and ns.Engine.InferMouseoverModeFromCastLine then
+        moMode = ns.Engine.InferMouseoverModeFromCastLine(castLine)
+    end
     if moMode then
-        if Compat.GetUnitNameForMode("mouseover", moMode) then
+        if Compat.UnitMatchesMode("mouseover", moMode) then
             if not CheckSpellInRange(query, "mouseover") then
                 return false, "out_of_range"
             end
         elseif moMode == "harm" or moMode == "dead" then
-            if Compat.GetUnitNameForMode("target", moMode) then
+            if Compat.UnitMatchesMode("target", moMode) then
                 if not CheckSpellInRange(query, "target") then
                     return false, "out_of_range"
                 end
@@ -207,7 +212,7 @@ function Compat.IsSpellReady(spellNameOrID, opts)
                 return false, "no_target"
             end
         elseif moMode == "help" then
-            if Compat.GetUnitNameForMode("target", "help") then
+            if Compat.UnitMatchesMode("target", "help") then
                 if not CheckSpellInRange(query, "target") then
                     return false, "out_of_range"
                 end
@@ -215,7 +220,7 @@ function Compat.IsSpellReady(spellNameOrID, opts)
             -- Otherwise Auto Self-Cast targets "player" (always in range)
         else
             -- "any": check target range if a living target exists
-            if Compat.GetUnitNameForMode("target", "any") then
+            if Compat.UnitMatchesMode("target", "any") then
                 if not CheckSpellInRange(query, "target") then
                     return false, "out_of_range"
                 end
@@ -226,7 +231,7 @@ function Compat.IsSpellReady(spellNameOrID, opts)
             return false, "out_of_range"
         end
         if Compat.SpellHasRange(query) == true and Compat.GetSpellTargetKind(query) == "harm" then
-            if _G and _G.UnitExists and not Compat.GetUnitNameForMode("target", "harm") then
+            if _G and _G.UnitExists and not Compat.UnitMatchesMode("target", "harm") then
                 return false, "no_target"
             end
         end
@@ -239,14 +244,18 @@ function Compat.IsSpellReady(spellNameOrID, opts)
         if ok and type(cd) == "table" and not IsSecret(cd.startTime) and not IsSecret(cd.duration) then
             start = cd.startTime
             duration = cd.duration
-            isEnabled = cd.isEnabled
+            if not IsSecret(cd.isEnabled) then
+                isEnabled = cd.isEnabled
+            end
         end
     elseif _G and _G.GetSpellCooldown then
         local ok, s, d, e = pcall(_G.GetSpellCooldown, query)
-        if ok then
+        if ok and not IsSecret(s) and not IsSecret(d) then
             start = s
             duration = d
-            isEnabled = (e ~= 0)
+            if not IsSecret(e) then
+                isEnabled = (e ~= 0)
+            end
         end
     end
 
@@ -275,38 +284,41 @@ function Compat.GetUnitName(unit)
     return nil
 end
 
+function Compat.IsSpellHelpful(spellNameOrID)
+    if not spellNameOrID then
+        return false
+    end
+    if _G and _G.C_Spell and _G.C_Spell.IsSpellHelpful then
+        local ok, val = pcall(_G.C_Spell.IsSpellHelpful, spellNameOrID)
+        return ok and not IsSecret(val) and val and true or false
+    elseif _G and _G.IsHelpfulSpell then
+        local ok, val = pcall(_G.IsHelpfulSpell, spellNameOrID)
+        return ok and not IsSecret(val) and val and true or false
+    end
+    return false
+end
+
+function Compat.IsSpellHarmful(spellNameOrID)
+    if not spellNameOrID then
+        return false
+    end
+    if _G and _G.C_Spell and _G.C_Spell.IsSpellHarmful then
+        local ok, val = pcall(_G.C_Spell.IsSpellHarmful, spellNameOrID)
+        return ok and not IsSecret(val) and val and true or false
+    elseif _G and _G.IsHarmfulSpell then
+        local ok, val = pcall(_G.IsHarmfulSpell, spellNameOrID)
+        return ok and not IsSecret(val) and val and true or false
+    end
+    return false
+end
+
 -- Detects whether a spell is helpful ("help"), harmful ("harm"), or dual-use/unknown ("any")
 function Compat.GetSpellTargetKind(spellNameOrID)
     if not spellNameOrID then
         return "any"
     end
-
-    local isHelpful = false
-    local isHarmful = false
-
-    if _G and _G.C_Spell and _G.C_Spell.IsSpellHelpful then
-        local ok, val = pcall(_G.C_Spell.IsSpellHelpful, spellNameOrID)
-        if ok and not IsSecret(val) and val then
-            isHelpful = true
-        end
-    elseif _G and _G.IsHelpfulSpell then
-        local ok, val = pcall(_G.IsHelpfulSpell, spellNameOrID)
-        if ok and val then
-            isHelpful = true
-        end
-    end
-
-    if _G and _G.C_Spell and _G.C_Spell.IsSpellHarmful then
-        local ok, val = pcall(_G.C_Spell.IsSpellHarmful, spellNameOrID)
-        if ok and not IsSecret(val) and val then
-            isHarmful = true
-        end
-    elseif _G and _G.IsHarmfulSpell then
-        local ok, val = pcall(_G.IsHarmfulSpell, spellNameOrID)
-        if ok and val then
-            isHarmful = true
-        end
-    end
+    local isHelpful = Compat.IsSpellHelpful(spellNameOrID)
+    local isHarmful = Compat.IsSpellHarmful(spellNameOrID)
 
     if isHelpful and not isHarmful then
         return "help"
@@ -316,16 +328,19 @@ function Compat.GetSpellTargetKind(spellNameOrID)
     return "any"
 end
 
--- Resolves unit name only when the unit satisfies the macro conditional mode ("help", "harm", "dead", "any")
-function Compat.GetUnitNameForMode(unit, mode)
+-- Returns true if `unit` exists and satisfies the macro conditional mode ("help", "harm", "dead", "any"),
+-- independent of whether UnitName(unit) is a secret value.
+function Compat.UnitMatchesMode(unit, mode)
     if not (_G and unit) then
-        return nil
+        return false
     end
     if _G.UnitExists then
         local ok, exists = pcall(_G.UnitExists, unit)
         if not ok or IsSecret(exists) or not exists then
-            return nil
+            return false
         end
+    elseif not Compat.GetUnitName(unit) then
+        return false
     end
 
     local isDead = false
@@ -380,23 +395,31 @@ function Compat.GetUnitNameForMode(unit, mode)
     if mode == "dead" then
         -- Use UnitIsFriend rather than UnitCanAssist, since UnitCanAssist returns false on dead/ghost allies
         if not isDead or not IsFriendlyUnit() then
-            return nil
+            return false
         end
     elseif mode == "help" then
         if isDead or not IsHelpfulUnit() then
-            return nil
+            return false
         end
     elseif mode == "harm" then
         if isDead or not IsHarmfulUnit() then
-            return nil
+            return false
         end
     else
         -- "any" or unspecified: living unit
         if isDead then
-            return nil
+            return false
         end
     end
 
+    return true
+end
+
+-- Resolves unit name only when the unit satisfies the macro conditional mode ("help", "harm", "dead", "any")
+function Compat.GetUnitNameForMode(unit, mode)
+    if not Compat.UnitMatchesMode(unit, mode) then
+        return nil
+    end
     return Compat.GetUnitName(unit)
 end
 

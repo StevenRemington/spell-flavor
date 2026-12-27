@@ -300,3 +300,80 @@ T.test("GetUnitName checks issecretvalue before string comparison", function()
         T.assert_eq(Compat.GetUnitName("target"), nil)
     end)
 end)
+
+T.test("IsSpellReady succeeds when UnitName is secret and guards secret cooldown/usability fields", function()
+    local secretSentinel = setmetatable({}, {
+        __eq = function() error("cannot compare secret value") end,
+    })
+    WithMockGlobals({
+        GetTime = function() return 100.0 end,
+        issecretvalue = function(v) return v == secretSentinel end,
+        UnitCastingInfo = function() return nil end,
+        UnitChannelInfo = function() return nil end,
+        UnitExists = function(u) return u == "target" end,
+        UnitName = function() return secretSentinel end,
+        UnitCanAttack = function(_, u) return u == "target" end,
+        UnitIsDeadOrGhost = function() return false end,
+        SpellHasRange = function() return true end,
+        IsHarmfulSpell = function() return true end,
+        IsHelpfulSpell = function() return false end,
+        IsSpellInRange = function() return 1 end,
+        C_Spell = {
+            IsSpellUsable = function() return true, secretSentinel end,
+            GetSpellCooldown = function()
+                return { startTime = 0, duration = 0, isEnabled = secretSentinel }
+            end,
+            IsSpellInRange = function() return true end,
+            SpellHasRange = function() return true end,
+            IsSpellHarmful = function() return true end,
+            IsSpellHelpful = function() return false end,
+        },
+    }, function()
+        -- UnitName is secret, yet UnitExists + UnitCanAttack confirm a valid living enemy -> ready!
+        local ready = Compat.IsSpellReady("Shadow Word: Death", {
+            castLine = "/cast Shadow Word: Death",
+            mouseover = "harm",
+        })
+        T.assert_true(ready)
+
+        -- Manual @mouseover in castLine (checkbox off) also gets unit/range validation
+        local readyManual = Compat.IsSpellReady("Shadow Word: Death", {
+            castLine = "/cast [@mouseover,harm,nodead][] Shadow Word: Death",
+            mouseover = false,
+        })
+        T.assert_true(readyManual)
+    end)
+end)
+
+T.test("ExpandTokens filters harm/dead targets and supports Auto Self-Cast on helpful Any spells", function()
+    local units = {
+        player = { exists = true, name = "Alaria", friendly = true, canAssist = true, attackable = false, dead = false },
+        target = { exists = true, name = "Tankbro", friendly = true, canAssist = true, attackable = false, dead = false },
+        mouseover = { exists = false },
+    }
+    WithMockGlobals({
+        UnitExists = function(u) return units[u] and units[u].exists end,
+        UnitName = function(u) return units[u] and units[u].exists and units[u].name or nil end,
+        UnitIsFriend = function(_, u) return units[u] and units[u].friendly end,
+        UnitCanAssist = function(_, u) return units[u] and units[u].canAssist end,
+        UnitCanAttack = function(_, u) return units[u] and units[u].attackable end,
+        UnitIsDeadOrGhost = function(u) return units[u] and units[u].dead end,
+        IsHelpfulSpell = function(s) return s == "Penance" end,
+        IsHarmfulSpell = function(s) return s == "Penance" or s == "Silence" end,
+    }, function()
+        -- Harm spell while targeting a friendly ally -> does not name the ally
+        local silenceEntry = {
+            spellName = "Silence",
+            macro = { castLine = "/cast Silence", mouseover = "harm" },
+        }
+        T.assert_eq(ns.Engine.ExpandTokens("Hush, %t!", silenceEntry), "Hush, someone!")
+
+        -- Dual-use Any spell (Penance) with no target & no mouseover -> Auto Self-Cast names player
+        units.target = { exists = false }
+        local penanceEntry = {
+            spellName = "Penance",
+            macro = { castLine = "/cast Penance", mouseover = "any" },
+        }
+        T.assert_eq(ns.Engine.ExpandTokens("Mend %t!", penanceEntry), "Mend Alaria!")
+    end)
+end)
